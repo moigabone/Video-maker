@@ -6,12 +6,22 @@ import {AbsoluteFill, Easing, interpolate, useCurrentFrame, useVideoConfig} from
  * lames horizontales qui se rouvrent pour évoquer le rideau de l'obturateur.
  * `warm` : light leak orangé (brûlure de pellicule) qui balaie le cadre en se dissipant.
  */
-export const ShutterFlash: React.FC<{color: 'white' | 'black' | 'warm'; frames: number}> = ({color, frames}) => {
+export const ShutterFlash: React.FC<{color: 'white' | 'black' | 'warm' | 'red'; frames: number}> = ({color, frames}) => {
   const frame = useCurrentFrame();
   const {height} = useVideoConfig();
   const n = Math.max(2, Math.min(4, frames));
   const t = interpolate(frame, [0, n], [0, 1], {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'});
   const opacity = interpolate(t, [0, 1], [1, 0], {easing: Easing.out(Easing.quad)});
+
+  if (color === 'red') {
+    // Voile rouge : l'image reste lisible sous une teinte rouge saturée qui s'éteint (temps fort).
+    return (
+      <AbsoluteFill style={{pointerEvents: 'none'}}>
+        <AbsoluteFill style={{backgroundColor: 'rgb(235,25,30)', mixBlendMode: 'screen', opacity: opacity * 0.9}} />
+        <AbsoluteFill style={{backgroundColor: 'rgb(200,0,10)', mixBlendMode: 'multiply', opacity: opacity * 0.6}} />
+      </AbsoluteFill>
+    );
+  }
 
   if (color === 'warm') {
     const x = interpolate(t, [0, 1], [30, 70]);

@@ -136,10 +136,10 @@ def probe_audio(path: str | Path) -> AudioProbe:
 
 def escape_filter_path(path: str | Path) -> str:
     """Échappe un chemin pour l'utiliser comme valeur d'option dans un filtergraph ffmpeg."""
-    s = str(Path(path).resolve())
-    for ch in ("\\", ":", "'", ",", ";", "[", "]", "="):
-        s = s.replace(ch, "\\" + ch)
-    return s
+    # Barres obliques (Windows compris), valeur entre guillemets : seuls « : » et « ' » restent à échapper.
+    s = Path(path).resolve().as_posix()
+    s = s.replace(":", "\\:").replace("'", "'\\''")
+    return f"'{s}'"
 
 
 def lut3d_filter(lut_path: str | Path | None) -> str | None:

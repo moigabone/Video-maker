@@ -439,10 +439,10 @@ def test_bundled_styles_and_director_with_style(ws: Workspace, tmp_path: Path):
     titles = [o for o in tl.overlays if o.type == "kinetic_title"]
     assert titles and titles[0].position == "split"
     assert any(o.type == "shutter_flash" and o.color == "warm" for o in tl.overlays)
-    # rythme du style (≈ 1 beat par plan) : nettement plus de plans que le brouillon par défaut (2 beats)
-    default_tl, _ = direct("", catalog, audio, Workspace.at(tmp_path / "ws_default"), fmt="16:9", fps=FPS,
-                           target_duration=6.0, offline=True)
-    assert len(tl.scenes) > len(default_tl.scenes)
+    # rythme du style : accroche longue (~2-3 s), puis plans plus courts calés sur les accents
+    durations = [s.end - s.start for s in tl.scenes]
+    assert len(tl.scenes) >= 4
+    assert durations[0] >= 1.5 and max(durations[1:-1]) < durations[0]
 
 
 def test_browser_detection():

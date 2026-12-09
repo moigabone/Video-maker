@@ -1,6 +1,7 @@
 import React from 'react';
 import {CalculateMetadataFunction, Composition} from 'remotion';
 import {MainComposition} from './MainComposition';
+import {DarkFantasyClip} from './darkfantasy/DarkFantasyClip';
 import type {RenderProps} from './types';
 
 // Props par défaut (sans média) pour ouvrir Studio sans timeline : la vraie timeline arrive via --props.
@@ -60,6 +61,16 @@ const calculateMetadata: CalculateMetadataFunction<RenderProps> = ({props}) => {
 
 export const RemotionRoot: React.FC = () => {
   return (
+    <>
+    <Composition
+      id="DarkFantasy"
+      component={DarkFantasyClip}
+      durationInFrames={450}
+      fps={30}
+      width={1080}
+      height={1920}
+      defaultProps={{text: 'The castle never closes its eyes.', textAt: 1.2, vhs: 1, osd: true}}
+    />
     <Composition
       id="Main"
       component={MainComposition}
@@ -70,5 +81,6 @@ export const RemotionRoot: React.FC = () => {
       defaultProps={defaultProps}
       calculateMetadata={calculateMetadata}
     />
+    </>
   );
 };

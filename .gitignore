@@ -30,3 +30,10 @@ tests/smoke_output.mp4
 .vscode/
 
 .ruff_cache/
+
+# LUT (fichiers DJI, propres à chaque machine)
+luts/
+
+# Vidéos d'exemple (droits d'auteur) et brief personnel
+exemple/
+brief.txt

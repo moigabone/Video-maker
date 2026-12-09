@@ -1,5 +1,5 @@
 import React from 'react';
-import {AbsoluteFill, Easing, interpolate, OffthreadVideo, staticFile, useCurrentFrame, useVideoConfig} from 'remotion';
+import {AbsoluteFill, Audio, Easing, interpolate, OffthreadVideo, Sequence, staticFile, useCurrentFrame, useVideoConfig} from 'remotion';
 import type {ClipRef, SingleSceneData} from '../types';
 import {toFrame} from '../types';
 
@@ -31,11 +31,25 @@ export const SingleClip: React.FC<{scene: SingleSceneData}> = ({scene}) => {
         easing: Easing.out(Easing.cubic),
       })
     : 1;
+  const {fps} = useVideoConfig();
+  // Clignotement : nombre de bascules déjà passées → impair = calque alt visible.
+  const passed = (scene.switches ?? []).filter((s) => toFrame(s, fps) <= frame).length;
+  const showAlt = Boolean(scene.alt) && passed % 2 === 1;
   return (
     <AbsoluteFill style={{overflow: 'hidden', backgroundColor: '#000'}}>
       <AbsoluteFill style={{transform: `scale(${scale})`, transformOrigin: '50% 50%'}}>
         <ClipVideo clip={scene.clip} />
+        {scene.alt ? (
+          <AbsoluteFill style={{opacity: showAlt ? 1 : 0}}>
+            <ClipVideo clip={scene.alt} />
+          </AbsoluteFill>
+        ) : null}
       </AbsoluteFill>
+      {(scene.clicks ?? []).map((c, i) => (
+        <Sequence key={i} from={toFrame(c, fps)} durationInFrames={Math.max(1, Math.round(fps * 0.3))} layout="none">
+          <Audio src={staticFile('media/sfx_click.wav')} volume={0.9} />
+        </Sequence>
+      ))}
     </AbsoluteFill>
   );
 };

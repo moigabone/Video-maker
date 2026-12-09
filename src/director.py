@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from collections.abc import Callable
 from pathlib import Path
 
@@ -81,7 +82,7 @@ STRUCTURE RULES
      values (aperture like "F 2.8", iso like "ISO 800", shutter like "1/1000").
    - shutter_flashes: 2-4 frames, on strong beats / downbeats at hard cuts and section changes; at most
      one every ~2 s. White by default, black for darker moods, "warm" for an orange light-leak burn
-     (cinematic / travel / film looks).
+     (cinematic / travel / film looks), "red" for a red wash on the very strongest hits (hook exit, drop).
    - titles: very short (<= 5 words), in the brief's language, readable (>= 1.2 s), never overlapping each
      other; use subtitle "" when none. position "split" puts a two-word title on the far left and far right
      of the frame (word by word reveal) over the hook shot — the travel-vlog signature.
@@ -191,6 +192,8 @@ def heuristic_draft(
 
     if not catalog.videos:
         raise TimelineValidationError("Catalogue vide : aucun rush à monter.")
+    if style is not None and audio is not None and len(audio.beats) > 4 and style.examples:
+        return _styled_draft(catalog, audio, target_duration=target_duration, title=title, style=style)
     beats = audio.beats if audio and len(audio.beats) > 1 else [i * 0.5 for i in range(int(target_duration * 2) + 2)]
     duration = min(target_duration, audio.duration) if audio else target_duration
     ranked = sorted(catalog.videos, key=lambda v: -(v.analysis.energy_score if v.analysis else 5))
@@ -230,6 +233,162 @@ def heuristic_draft(
                            position="split" if split_title else "center", animation="spring_up",
                            style="bold" if split_title else "minimal")],
         editing_notes="Brouillon heuristique hors-ligne (sans LLM)" + (f", style {style.name}." if style else "."),
+    )
+
+
+def _onset_strength(audio: AudioAnalysis, until: float) -> Callable[[float], float] | None:
+    """Force réelle des attaques (kick, caisse claire, voix…) mesurée dans le fichier, normalisée ~0-1.5."""
+    try:
+        import librosa
+        import numpy as np
+
+        y, sr = librosa.load(audio.source, sr=22050, duration=until + 1.0)
+        env = librosa.onset.onset_strength(y=y, sr=sr)
+        times = librosa.times_like(env, sr=sr)
+        ref = float(np.percentile(env, 95)) or 1.0
+    except Exception:  # fichier déplacé, format illisible… : on retombe sur les poids rythmiques seuls
+        return None
+
+    def strength(t: float) -> float:
+        m = (times > t - 0.04) & (times < t + 0.04)
+        return float(env[m].max()) / ref if m.any() else 0.0
+
+    return strength
+
+
+def _accent_points(audio: AudioAnalysis, until: float) -> list[tuple[float, float]]:
+    """Points de coupe candidats (t, poids). Poids = force de l'attaque (syncopes comprises) + bonus de position."""
+    strength = _onset_strength(audio, until)
+    near = lambda t, ts: any(abs(t - x) < 0.06 for x in ts)  # noqa: E731
+    times = sorted(t for t in audio.onsets + audio.beats if t <= until + 1.0)
+    points: list[tuple[float, float]] = []
+    for t in times:
+        if points and t - points[-1][0] < 0.06:
+            continue  # doublon beat/attaque
+        pos = 0.75 if near(t, audio.strong_beats) or near(t, audio.downbeats) else (0.25 if near(t, audio.beats) else 0.0)
+        w = 3.0 * strength(t) + pos if strength else 1.0 + 2.0 * pos
+        points.append((t, w))
+    return points
+
+
+def _energy_at(audio: AudioAnalysis, t0: float, t1: float) -> float:
+    hz = audio.energy_curve_hz or 10.0
+    a, b = int(t0 * hz), max(int(t0 * hz) + 1, int(t1 * hz))
+    seg = audio.energy_curve[a:b]
+    return sum(seg) / len(seg) if seg else 0.5
+
+
+def _styled_draft(
+    catalog: MediaCatalog,
+    audio: AudioAnalysis,
+    *,
+    target_duration: float,
+    title: str,
+    style: StyleProfile,
+) -> TimelineDraft:
+    """Brouillon hors-ligne qui imite les montages d'exemple : coupes sur les accents de la musique.
+
+    - Fin sur le premier temps de mesure le plus proche de la durée cible.
+    - Accroche sur l'intro, plans d'environ une mesure, puis coupe pile sur l'entrée de la rythmique.
+    - Ensuite, durées de plans reprises dans l'ordre des exemples, chaque coupe aimantée par l'accent le plus fort.
+    """
+    from .schemas import DraftClip, DraftFlash, DraftHud, DraftScene, DraftTitle
+
+    downs = [d for d in audio.downbeats if 0.6 * target_duration <= d <= audio.duration] \
+        or [min(target_duration, audio.duration)]
+    end = min(downs, key=lambda d: abs(d - target_duration))
+    points = _accent_points(audio, end)
+
+    # Moment clé : fin de l'intro (entrée de la rythmique).
+    key: float | None = None
+    if audio.sections and audio.sections[0].label == "intro" and len(audio.sections) > 1:
+        k = audio.sections[1].start
+        key = min(points, key=lambda p: abs(p[0] - k))[0]
+        if not (1.5 <= key <= min(8.0, end - 3.0)):
+            key = None
+
+    hook_len = style.pacing.hook_shot_sec or 2.5
+    bar_pts = [d for d in audio.downbeats + audio.strong_beats if 0.8 < d < end - 1.0]
+    first = min(bar_pts, key=lambda d: abs(d - hook_len)) if bar_pts else hook_len
+    cuts = [0.0, first]
+    if key is not None and key > first:
+        # Intro calme : plans d'au moins ~1,2 s sur les premiers temps, jusqu'à l'entrée de la rythmique.
+        for d in sorted(audio.downbeats):
+            if cuts[-1] + 1.2 <= d <= key - 1.2:
+                cuts.append(d)
+        cuts.append(key)
+
+    template = [d for ex in sorted(style.examples, key=lambda e: e.added_at) for d in ex.pacing.shot_durations[1:]] \
+        or [style.pacing.median_shot_sec or 0.5]
+    # Musique plus rapide que les exemples : on garde leur rythme en beats plutôt qu'en secondes (plans plus longs).
+    tempo_scale = min(1.6, max(1.0, audio.bpm / style.pacing.bpm)) if style.pacing.bpm and audio.bpm else 1.0
+    min_shot = 0.5
+    k = 0
+    while True:
+        prev = cuts[-1]
+        length = max(min_shot, template[k % len(template)] * tempo_scale)
+        k += 1
+        # Passage nettement plus calme que la moyenne du morceau : plans plus longs.
+        if _energy_at(audio, prev, prev + 1.0) < 0.5 * _energy_at(audio, 0.0, audio.duration):
+            length *= 1.8
+        cands = [p for p in points if prev + min_shot <= p[0] <= prev + max(1.6, 2.0 * length)]
+        if not cands:
+            break
+        # L'accent le plus fort l'emporte ; la durée des exemples ne sert que de guide.
+        t = max(cands, key=lambda p: p[1] - 1.5 * abs(p[0] - prev - length) / max(length, 0.3))[0]
+        if t > end - 0.8:
+            break
+        cuts.append(t)
+    cuts.append(end)
+
+    ranked = sorted(catalog.videos, key=lambda v: -(v.analysis.energy_score if v.analysis else 5))
+    by_id = {v.clip_id: v for v in ranked}
+    n_shots = len(cuts) - 1
+    # Rotation : chaque rush passe une fois avant qu'un rush ne revienne, jamais deux fois de suite.
+    order = [ranked[i % len(ranked)].clip_id for i in range(n_shots)]
+    for i in range(1, n_shots):
+        if order[i] == order[i - 1] and len(ranked) > 1:
+            order[i] = ranked[(ranked.index(by_id[order[i]]) + 1) % len(ranked)].clip_id
+    # Un rush réutilisé montre un autre moment de la prise : passages répartis sur toute sa durée.
+    uses = {cid: [i for i, c in enumerate(order) if c == cid] for cid in set(order)}
+    hook_idx = len([c for c in cuts if c < (key or first)])  # nombre de plans de l'accroche/intro
+    scenes = []
+    for i in range(n_shots):
+        a, b = cuts[i], cuts[i + 1]
+        last = i == n_shots - 1
+        v = by_id[order[i]]
+        span = b - a
+        j, n = uses[v.clip_id].index(i), len(uses[v.clip_id])
+        room = max(0.0, v.duration - span - 0.1)
+        in_sec = min(room, max(0.0, v.duration * (j + 0.5) / n - span / 2)) if n > 1 else min(room, min(1.0, v.duration * 0.1))
+        burst = i >= hook_idx and not last
+        scenes.append(DraftScene(
+            type="single", start=a, end=b, clips=[DraftClip(clip_id=v.clip_id, in_sec=in_sec, speed=1.0)],
+            zoom_punch=burst and (i - hook_idx) % 3 == 1, grid_reveal="all",
+            section=audio.section_at(a).label if audio.sections else "climax",
+            intent="accroche" if i == 0 else ("plan de fin" if last else ("intro" if i < hook_idx else "rafale")),
+        ))
+
+    # Flashs chauds : entrée de la rythmique, puis 1-2 coupes sur temps forts, espacés d'au moins 3 s.
+    strong = set(round(s, 3) for s in audio.strong_beats + audio.downbeats)
+    flashes = [key if key is not None else first]
+    for c in cuts[1:-1]:
+        if len(flashes) >= 3:
+            break
+        if any(abs(c - s) < 0.06 for s in strong) and all(abs(c - f) >= 3.0 for f in flashes):
+            flashes.append(c)
+    words = title.split()
+    return TimelineDraft(
+        title=title,
+        duration_sec=end,
+        audio_start_offset=0.0,
+        scenes=scenes,
+        camera_hud=[DraftHud(start=0.0, end=cuts[1], aperture="F 2.0", iso="ISO 1600", shutter="1/60")],
+        shutter_flashes=[DraftFlash(at=f, color="warm", frames=3) for f in sorted(flashes)],
+        titles=[DraftTitle(start=0.2, end=cuts[1], text=title, subtitle="",
+                           position="split" if len(words) == 2 else "center", animation="spring_up", style="bold")],
+        editing_notes=f"Brouillon hors-ligne style {style.name} : {len(scenes)} plans calés sur les accents"
+                      + (f", entrée de la rythmique à {key:.2f}s." if key is not None else "."),
     )
 
 
@@ -506,7 +665,13 @@ def validate_timeline(
         where = f"scene[{k}]"
         if isinstance(scene, SingleScene):
             clip = _fix_clip_ref(scene.clip, dur, fps, catalog, valid_ids, picker, report, where)
-            new_scenes.append(scene.model_copy(update={"start": start, "end": end, "clip": clip}))
+            upd: dict = {"start": start, "end": end, "clip": clip}
+            if scene.alt is not None:
+                upd["alt"] = _fix_clip_ref(scene.alt, dur, fps, catalog, valid_ids, picker, report, f"{where}.alt")
+            # bascules / clics : quantifiés à la frame, bornés à la scène, dédoublonnés
+            upd["switches"] = sorted({_q(t, fps) for t in scene.switches if 0 < t < dur}) if scene.alt is not None else []
+            upd["clicks"] = sorted({_q(t, fps) for t in scene.clicks if 0 <= t < dur})
+            new_scenes.append(scene.model_copy(update=upd))
         else:
             cells = list(scene.cells)
             if len(cells) < 9:
@@ -627,11 +792,17 @@ def direct(
 ) -> tuple[Timeline, ValidationReport]:
     if not catalog.videos:
         raise TimelineValidationError("Aucun rush dans le catalogue : lancez d'abord `analyze`.")
+    if target_duration is None and style is not None and style.examples:
+        # Durée des montages d'exemple (12-20 s dans le style), bornée par la musique.
+        mean = sum(ex.pacing.content_duration for ex in style.examples) / len(style.examples)
+        target_duration = min(max(12.0, min(20.0, mean)), audio.duration if audio else 20.0)
     if target_duration is None:
         target_duration = min(30.0, audio.duration) if audio else 15.0
     if offline:
         log("mode hors-ligne : brouillon heuristique (sans LLM)")
-        draft = heuristic_draft(catalog, audio, target_duration=target_duration, style=style)
+        m = re.search(r"^\s*titre\s*:\s*(.+?)\s*$", brief, re.IGNORECASE | re.MULTILINE)
+        draft = heuristic_draft(catalog, audio, target_duration=target_duration, style=style,
+                                title=m.group(1) if m else "Auto edit")
     else:
         log(f"génération de la timeline avec {director_model()}…")
         draft = generate_draft(brief, catalog, audio, fmt=fmt, fps=fps, target_duration=target_duration, style=style, client=client)

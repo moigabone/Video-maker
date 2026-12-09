@@ -78,7 +78,8 @@ def extract_frames(src: str, times: list[float], out_dir: Path) -> list[Path]:
         run_ffmpeg([
             "-ss", f"{t:.3f}", "-i", src, "-frames:v", "1",
             "-vf", f"scale={THUMB_BOX}:{THUMB_BOX}:force_original_aspect_ratio=decrease",
-            "-q:v", "3", str(out),
+            # ffmpeg ≥ 9 refuse un JPEG en YUV « limited range » sans ce flag.
+            "-q:v", "3", "-strict", "unofficial", str(out),
         ])
         if out.exists():
             frames.append(out)

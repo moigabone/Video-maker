@@ -23,6 +23,12 @@ export type SingleSceneData = SceneBase & {
   type: 'single';
   clip: ClipRef;
   zoom_punch: boolean;
+  /** Second calque du même cadre fixe (décor vide…) ; `switches` bascule clip ↔ alt (clignotement). */
+  alt?: ClipRef | null;
+  /** Instants de bascule (s, relatifs à la scène), en commençant sur `clip`. */
+  switches?: number[];
+  /** Clics d'obturateur (s, relatifs à la scène). */
+  clicks?: number[];
 };
 
 export type NineGridSceneData = SceneBase & {
@@ -53,8 +59,8 @@ export type ShutterFlashData = {
   type: 'shutter_flash';
   at: number;
   frames: number;
-  /** warm = light leak orangé */
-  color: 'white' | 'black' | 'warm';
+  /** warm = light leak orangé, red = voile rouge (temps fort) */
+  color: 'white' | 'black' | 'warm' | 'red';
 };
 
 export type KineticTitleData = {

@@ -125,12 +125,17 @@ def prepare_render(
     if media_dir.exists():
         shutil.rmtree(media_dir)
     media_dir.mkdir(parents=True)
+    click = Path(__file__).resolve().parent.parent / "assets" / "sfx" / "click.wav"
+    if click.is_file():
+        _link(str(click), media_dir / "sfx_click.wav")  # clics d'obturateur (SingleScene.clicks)
 
     data = timeline.model_dump(mode="json")
     refs = []  # dicts ClipRef de la copie JSON (modifiés en place : src + in/out recalés)
     for scene in data["scenes"]:
-        for ref in ([scene["clip"]] if scene["type"] == "single" else scene["cells"]):
-            refs.append(ref)
+        if scene["type"] == "single":
+            refs.extend([scene["clip"]] + ([scene["alt"]] if scene.get("alt") else []))
+        else:
+            refs.extend(scene["cells"])
 
     by_clip: dict[str, list[dict]] = {}
     for ref in refs:

@@ -215,9 +215,17 @@ class SingleScene(_SceneBase):
     type: Literal["single"] = "single"
     clip: ClipRef
     zoom_punch: bool = False
+    alt: ClipRef | None = Field(
+        default=None,
+        description="Second calque du même cadre fixe (ex. le décor vide) : `switches` bascule clip ↔ alt → la personne clignote / apparaît",
+    )
+    switches: list[float] = Field(
+        default_factory=list, description="Instants (s, relatifs à la scène) où l'image bascule entre clip et alt ; commence sur clip"
+    )
+    clicks: list[float] = Field(default_factory=list, description="Clics d'obturateur (son), en s relatives à la scène")
 
     def clip_refs(self) -> list[ClipRef]:
-        return [self.clip]
+        return [self.clip] + ([self.alt] if self.alt else [])
 
 
 class NineGridScene(_SceneBase):
@@ -263,7 +271,7 @@ class ShutterFlash(StrictModel):
     type: Literal["shutter_flash"] = "shutter_flash"
     at: float = Field(ge=0)
     frames: int = Field(default=3, ge=2, le=4)
-    color: Literal["white", "black", "warm"] = Field(default="white", description="warm = light leak orangé")
+    color: Literal["white", "black", "warm", "red"] = Field(default="white", description="warm = light leak orangé, red = voile rouge")
 
 
 class KineticTitle(_OverlayWindow):
@@ -343,7 +351,7 @@ class DraftHud(StrictModel):
 
 class DraftFlash(StrictModel):
     at: float = Field(description="Instant du flash sur la timeline (s), sur un temps fort")
-    color: Literal["white", "black", "warm"] = Field(description="warm = light leak orangé (transition chaude)")
+    color: Literal["white", "black", "warm", "red"] = Field(description="warm = light leak orangé (transition chaude), red = voile rouge sur un temps fort")
     frames: int = Field(description="Durée en frames, entre 2 et 4")
 
 
