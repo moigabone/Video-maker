@@ -87,7 +87,7 @@ tests/test_smoke_e2e.py fixtures ffmpeg → ingest → audio → validateur (moc
 
 ## Conventions
 
-- Python ≥ 3.11, typage complet, `from __future__ import annotations`, Pydantic v2 `extra="forbid"`.
+- Python 3.13 (3.11–3.14 acceptés, pas 3.15), typage complet, `from __future__ import annotations`, Pydantic v2 `extra="forbid"`.
 - Toute nouvelle option de montage = champ dans `schemas.py` + type miroir dans `renderer/src/types.ts` + règle dans le validateur.
 - Les binaires externes passent par `src/ffmpeg_utils.py` (jamais de `shell=True`).
 - Modèles par défaut : `claude-opus-5-5` (surchargeables via `VISION_MODEL` / `DIRECTOR_MODEL`) ; les appels
@@ -108,7 +108,39 @@ tests/test_smoke_e2e.py fixtures ffmpeg → ingest → audio → validateur (moc
   la lecture de synthèse existante (`manual`/`claude`) est conservée.
 - Lectures actuelles de `cinematic-travel` rédigées à la main (`manual`) d'après les 2 premiers exemples.
 
+## Clipping (vidéo longue → clips verticaux, en cours de construction)
+
+Objectif : découper les meilleurs moments d'une vidéo longue (stream, podcast) en clips 9:16 sous-titrés pour des
+campagnes de clipping (Content Rewards, payées au CPM). Module séparé `src/clipper/` + commande `clip.py` :
+**ne jamais modifier le comportement du monteur (`main.py`) pour le clipping**.
+
+**Sans clé API** (choix de l'utilisateur) : le choix des moments est fait par Claude Code dans la conversation, pas
+par un appel API. Déroulé :
+1. `uv run python clip.py prepare video.mp4 --campagne campagnes/x.yaml` → `workspace/clips/<slug>/` :
+   `transcript.json` (faster-whisper, horodatage au mot, mis en cache), `transcript.txt` (lignes compactes
+   `[début–fin] phrase` à lire par Claude Code), `signals.json` (pics de volume, changements de plan).
+2. Claude Code lit `transcript.txt` + `signals.json` + la campagne et écrit `moments.json` (`MomentList`,
+   `src/clipper/schemas.py`) : 5–10 moments, début/fin sur des phrases complètes, durée dans les bornes de la
+   campagne, score, type, raison, accroche, légende, hashtags (+ mentions obligatoires de la campagne).
+3. `uv run python clip.py export <slug>` → `output/clips/<slug>/NN_titre.mp4` (1080x1920) + `NN_titre.txt`.
+4. Interface de validation locale (garder/jeter, ajuster début/fin/accroche, ré-export d'un clip).
+
+Pièces : `src/clipper/schemas.py` (`Campaign` chargée depuis YAML, `Moment`, `MomentList`), `campagnes/*.yaml`
+(une par campagne, `exemple.yaml` commenté). Recadrage visage : OpenCV (YuNet), lissé par plan, repli fond flouté.
+Sous-titres + accroche : composition Remotion « Clip ».
+
+Règles impératives :
+- Pas de publication automatique sur TikTok/Instagram/YouTube : l'utilisateur publie lui-même.
+- Uniquement des sources autorisées par la campagne ou ses propres vidéos (`source_allowed: true` dans le YAML,
+  sinon `clip.py` refuse) ; pas de téléchargement par URL en V1.
+- Aucune clé dans le code ni dans un commit ; aucun commit sans accord explicite de l'utilisateur.
+- Machine sans GPU NVIDIA (Intel Iris Xe, i5-1334U, 32 Go) : Whisper `small` en int8 sur CPU.
+- Ordre de travail : transcription → moments → découpe 9:16 → sous-titres/accroche → validation → (après V1)
+  tableau de bord des gains Next.js + Supabase.
+
 ## Pièges connus
+
+- **Python 3.13 obligatoire** (`.python-version`) : faster-whisper (ctranslate2) n'a pas de roue pour 3.15 ; `requires-python` est borné à `<3.15`.
 
 - Le serveur de fichiers Remotion refuse les **symlinks** (404) : `render_public/media` contient des hard links (repli copie).
 - `anthropic` ≥ 1.x embarque **httpx2** (pas httpx) : les tests simulent Claude via `httpx2.MockTransport` (`tests/conftest.py`).

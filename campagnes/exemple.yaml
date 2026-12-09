@@ -1,0 +1,36 @@
+# Campagne d'exemple : copie ce fichier (ex. campagnes/foltyn.yaml) et recopie les règles de la campagne.
+name: Exemple
+
+# Sécurité : on ne clippe QUE ce que la campagne autorise (ou tes propres vidéos).
+# Passe à true après avoir vérifié que la source est autorisée.
+source_allowed: false
+
+language: auto            # auto = détection automatique ; sinon fr, en…
+min_duration_sec: 15
+max_duration_sec: 60
+max_clips: 8
+tone: "drôle et percutant"
+
+rules:                    # recopie les règles de la page de la campagne
+  - "Format vertical 9:16"
+  - "Pas de musique protégée ajoutée"
+required_mentions: []     # ex. ["@nomducreateur"]
+forbidden_topics: []      # ex. ["politique"]
+hashtags: []              # ex. ["#podcast", "#clips"]
+
+captions:
+  font: Montserrat
+  font_size: 78
+  color: "#FFFFFF"
+  highlight_color: "#FFE14D"
+  stroke_color: "#000000"
+  words_per_group: 3
+  uppercase: true
+  position: lower_third   # center | lower_third | bottom
+
+hook:
+  duration_sec: 2.5
+  font: Montserrat
+  font_size: 64
+  color: "#000000"
+  background: "#FFFFFF"   # "none" = texte sans bandeau

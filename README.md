@@ -13,7 +13,7 @@ il rend un MP4 monté sur le rythme, avec effets motion design.
 
 ## Démarrer (sur un ordinateur)
 
-Prérequis : Python ≥ 3.11 + [uv](https://docs.astral.sh/uv/), Node ≥ 20, ffmpeg/ffprobe.
+Prérequis : Python 3.13 (pas 3.15) + [uv](https://docs.astral.sh/uv/), Node ≥ 20, ffmpeg/ffprobe.
 
 ```bash
 uv sync && (cd renderer && npm install)

@@ -3,7 +3,7 @@ name = "ai-video-editor"
 version = "0.1.0"
 description = "Pipeline de montage vidéo automatique piloté par IA (analyse rushs + beat sync + timeline LLM + rendu Remotion)"
 readme = "CLAUDE.md"
-requires-python = ">=3.11"
+requires-python = ">=3.11,<3.15"
 dependencies = [
     "anthropic>=0.70",
     "typer>=0.12",
@@ -15,6 +15,8 @@ dependencies = [
     "soundfile>=0.12",
     "pillow>=10.3",
     "scenedetect[opencv-headless]>=0.6.4",
+    "faster-whisper>=1.2",
+    "pyyaml>=6.0",
 ]
 
 [dependency-groups]
