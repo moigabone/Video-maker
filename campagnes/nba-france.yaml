@@ -1,0 +1,113 @@
+# NBA FRANCE — ClipHaus sur Content Rewards.
+# Le document de référence (page Notion de la campagne) fait foi : en cas de doute, c'est lui qui gagne.
+name: NBA France
+
+# Extraits NBA fournis par la campagne (liens « Highlights » de la page Notion) : autorisés.
+# AUCUNE autre source (autre diffuseur, enregistrement TV, réseaux sociaux…).
+source_allowed: true
+
+language: auto            # commentaire souvent en anglais : détection automatique
+text_language: fr         # accroches, sous-titres et légendes en français
+content_type: sport       # le bruit du public et l'image guident la détection
+
+platforms:
+  - name: tiktok
+    mention: "@primevideosportfr"
+  - name: instagram
+    mention: "@primevideosportfr"
+  - name: youtube
+    mention: "@PrimeVideoSportFR"
+
+payout:                   # par plateforme et par clip
+  per_1k_views_usd: 1.0
+  min_usd: 3.0            # = 3 000 vues minimum, sinon 0 $
+  max_usd: 150.0          # = 150 000 vues
+  platform_fee_pct: 10    # commission Content Rewards (à confirmer pour cette campagne)
+
+min_duration_sec: 15       # format boucle 15–25 s (choix du 2026-12-10) ; le Notion n'impose pas de durée
+max_duration_sec: 25       # durée finale, rembobinage compris (demande : 15–25 s)
+max_clips: 8
+context_before_sec: 1.0   # l'action forte doit arriver dans les 1 à 3 premières secondes
+tone: "énergique, fan de basket, phrases courtes"
+
+# Matchs marqués « NEW HIGHLIGHTS (PRIORITY) » dans le Notion : publiés en premier par clip.py planning
+priority_matches:
+  - memphis-grizzlies-vs-san-antonio-spurs
+  - atlanta-hawks-vs-boston-celtics
+  - atlanta-hawks-vs-philadelphia-76ers
+  - dallas-mavericks-vs-san-antonio-spurs
+  - detroit-pistons-vs-boston-celtics
+  - portland-trail-blazers-vs-memphis-grizzlies
+
+priorities:               # du plus important au moins important
+  - "actions des joueurs français (Wembanyama, Risacher, Sarr, Coulibaly…)"
+  - "dunks et contres"
+  - "tirs au buzzer et paniers décisifs en fin de match"
+  - "fins de match serrées, renversements de momentum"
+  - "réactions et célébrations"
+  - "interviews exclusives Prime Video (citations marquantes)"
+
+rules:                    # extraits du document de référence
+  - "Au moins 50 % des vues de CHAQUE post doivent venir de France"
+  - "Chaque post soumis doit atteindre 3 000 vues et 0,2 % d'engagement"
+  - "Clips montés et originaux : pas de repost brut de la source"
+  - "Uniquement les extraits NBA et interviews Prime Video fournis par la campagne"
+  - "Publier le plus vite possible après le match"
+  - "L'action la plus forte dans les 1 à 3 premières secondes, pas d'intro ni de remplissage"
+  - "Engagement minimum 0,2 % : finir la légende par une question qui invite à commenter"
+  - "Garder les posts publics jusqu'à la fin de la campagne"
+  - "Noms des joueurs exacts, score et ordre des actions respectés, pas de contexte inventé"
+  - "Pas de musique ajoutée, pas de voix ni de commentaire générés par IA"
+required_mentions: []     # les mentions dépendent de la plateforme : voir platforms
+forbidden_topics:
+  - "paris sportifs, cotes, codes promo, sites de jeux"
+  - "bagarres ou blessures comme sujet principal"
+  - "insultes envers joueurs, arbitres, équipes ou fans"
+  - "contenu haineux, sexuel ou inapproprié"
+
+required_hashtags: ["#NBA", "#PrimeVideo", "#PrimeVideoSport", "#ad"]
+hashtags: ["#NBAfrance", "#basket", "#basketball"]
+
+cta:                      # obligatoire : renvoyer vers la NBA sur Prime Video
+  lines:
+    - "Retrouvez la NBA sur Prime Video."
+    - "Vivez la NBA sur Prime Video."
+    - "Ne ratez pas le prochain match NBA sur Prime Video."
+  in_caption: true
+  on_screen_sec: 2.0      # aussi affiché à l'écran les 2 dernières secondes
+
+reframe:
+  mode: track             # track = suit l'action (choisi le 2026-12-09) ; blur = terrain entier sur fond flouté
+
+loop:                     # format boucle : action → ⏪ rembobinage → ce qui précède → fin pile au début de l'action
+  enabled: true            # (la plateforme relance la vidéo : enchaînement continu)
+  label: "⏪ Comment ça s'est passé…"
+  look: subtle             # subtle = presque invisible (léger flou + petit texte) ; full = voile + grand ⏪
+  label_sec: 1.5
+  rewind_sec: 0.35         # retour en arrière très bref…
+  rewind_src_max_sec: 1.5  # …sur peu de vidéo, pour qu'il reste fluide
+  sfx: true                # bruit d'aspiration synthétisé (pas de musique ajoutée)
+  sfx_sec: 0.5
+  sfx_volume: 0.7
+
+replay:                   # pas demandé par la campagne : désactivé par défaut,
+  enabled: false          # à activer clip par clip avec "replay": true dans moments.json
+  speed: 0.5
+  max_sec: 3.0
+
+captions:                 # style classique : blanc contour noir, mot en cours en jaune
+  font: Montserrat
+  font_size: 78
+  color: "#FFFFFF"
+  highlight_color: "#FFE14D"
+  stroke_color: "#000000"
+  words_per_group: 3
+  uppercase: true
+  position: lower_third
+
+hook:                     # gros texte français pendant les 2 premières secondes
+  duration_sec: 2.0
+  font: Montserrat
+  font_size: 72
+  color: "#000000"
+  background: "#FFFFFF"

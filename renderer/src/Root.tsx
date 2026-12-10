@@ -3,6 +3,8 @@ import {CalculateMetadataFunction, Composition} from 'remotion';
 import {MainComposition} from './MainComposition';
 import {DarkFantasyClip} from './darkfantasy/DarkFantasyClip';
 import type {RenderProps} from './types';
+import {ClipComposition} from './clip/ClipComposition';
+import type {ClipProps} from './clip/types';
 
 // Props par défaut (sans média) pour ouvrir Studio sans timeline : la vraie timeline arrive via --props.
 const defaultProps: RenderProps = {
@@ -59,9 +61,37 @@ const calculateMetadata: CalculateMetadataFunction<RenderProps> = ({props}) => {
   };
 };
 
+// Clipping vertical : durée et fps viennent des props (src/clipper/export.py).
+const clipDefaultProps: ClipProps = {
+  video: '',
+  fps: 30,
+  durationSec: 3,
+  layout: 'blur',
+  hook: {text: 'Accroche de test 😳', start: 0, end: 2, fontSize: 72, color: '#000000', background: '#FFFFFF'},
+  groups: [],
+  captions: {fontSize: 78, color: '#FFFFFF', highlightColor: '#FFE14D', strokeColor: '#000000', uppercase: true},
+  replay: null,
+  cta: null,
+};
+
+const calculateClipMetadata: CalculateMetadataFunction<ClipProps> = ({props}) => {
+  const fps = props.fps || 30;
+  return {fps, width: 1080, height: 1920, durationInFrames: Math.max(1, Math.round(props.durationSec * fps))};
+};
+
 export const RemotionRoot: React.FC = () => {
   return (
     <>
+    <Composition
+      id="Clip"
+      component={ClipComposition}
+      durationInFrames={90}
+      fps={30}
+      width={1080}
+      height={1920}
+      defaultProps={clipDefaultProps}
+      calculateMetadata={calculateClipMetadata}
+    />
     <Composition
       id="DarkFantasy"
       component={DarkFantasyClip}

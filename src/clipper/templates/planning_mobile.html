@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Planning NBA France</title>
+<meta name="claude:search" content="Planning de publication de clips NBA en français jour par jour, pensé pour le téléphone. Chaque jour liste cinq clips avec leur heure, des boutons pour copier la légende TikTok, Instagram et YouTube, et des cases à cocher une fois posté. Comprend une checklist de création des comptes. Sorte de calendrier éditorial ou de to-do de community manager.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: vestiaire avant match, direct, efficace, on coche et on avance.
+   IDEA: la feuille de match / le tableau de marque du jour, une ligne par post.
+   PICTURE: la liste du jour elle-même, avec de grandes heures en marge comme un chrono.
+   COLOUR and TYPE: encre profonde #0F171E, bleu Prime #00A8E1, orange ballon #F26B1D en seul accent ; Barlow Condensed + Barlow.
+   LAYOUT: une colonne pensée pour le téléphone : progression, jours, posts, puis comptes et règles. */
+:root{color-scheme:light dark;
+--bg:light-dark(#F3F5F7,#0B1117);--panel:light-dark(#FFFFFF,#141D26);--ink:light-dark(#0F171E,#EEF3F7);
+--mut:light-dark(#5B6773,#93A1AE);--line:light-dark(#DCE2E8,#24313D);--blue:#00A8E1;--blue-ink:light-dark(#0078A3,#4CC6F0);
+--orange:#F26B1D;--ok:light-dark(#E3F6EA,#173326);--ok-ink:light-dark(#17703A,#7EDDA2);--btn:light-dark(#EBEFF3,#1E2A35)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,.time,.chip b{font-family:"Barlow Condensed",Barlow,sans-serif}
+header{background:#0F171E;color:#fff;padding:18px max(4vw,16px) 16px}
+header h1{margin:0;font-size:clamp(32px,8vw,44px);line-height:1.05;text-wrap:balance}
+header p{margin:4px 0 12px;color:#B8C4CE;font-size:15px}
+.bar{height:10px;border-radius:5px;background:#26323D;overflow:hidden}
+.fill{height:100%;width:0;background:var(--blue);transition:width .4s}
+.stats{display:flex;justify-content:space-between;gap:10px;margin-top:8px;font-size:15px;color:#DDE6EE;flex-wrap:wrap}
+.stats b{color:#fff}
+#sync{font-size:13px;color:#93A1AE}
+main{max-width:760px;margin:0 auto;padding:0 max(3vw,12px) 40px}
+.scroll{overflow-x:auto;display:flex;gap:8px;padding:14px 2px 10px;scroll-snap-type:x proximity}
+.chip{flex:none;scroll-snap-align:start;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:12px;
+ padding:7px 12px;min-width:64px;min-height:44px;text-align:center;font:inherit;font-size:13px;cursor:pointer;line-height:1.2}
+.chip b{display:block;font-size:20px}
+.chip.on{background:var(--blue);border-color:var(--blue);color:#00131C}
+.chip.done:not(.on){background:var(--ok);color:var(--ok-ink);border-color:transparent}
+.chip.today:not(.on){border-color:var(--orange)}
+.dayhead{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:8px 0 4px}
+.dayhead h2{margin:0;font-size:32px;line-height:1.05}
+.dayhead span{color:var(--mut);font-size:15px}
+.post{display:grid;grid-template-columns:62px minmax(0,1fr);gap:4px 12px;background:var(--panel);border:1px solid var(--line);
+ border-radius:14px;padding:14px 14px 12px;margin:10px 0}
+.post.done{border-color:var(--ok-ink)}
+.post.done .time{color:var(--ok-ink)}
+.time{font-size:26px;font-weight:700;color:var(--blue-ink);line-height:1;padding-top:2px;white-space:nowrap}
+.post h3{margin:0;font-size:22px;line-height:1.1}
+.meta{margin:2px 0 0;color:var(--mut);font-size:14px}
+.file{margin:6px 0 4px;font-size:13px;color:var(--mut);overflow-wrap:anywhere}
+.file code{color:var(--ink);font-size:13px}
+.plats{grid-column:1/-1;display:grid;gap:8px;margin-top:8px}
+.plat{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+button{font:inherit;font-size:15px;min-height:44px;border:0;border-radius:10px;padding:8px 12px;background:var(--btn);color:var(--ink);cursor:pointer}
+button:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.tick{min-width:122px;text-align:left;font-weight:600;border:2px solid var(--line);background:var(--panel)}
+.tick::before{content:"";display:inline-block;width:14px;height:14px;border:2px solid var(--mut);border-radius:4px;margin-right:8px;vertical-align:-2px}
+.tick[aria-pressed=true]{background:var(--ok);color:var(--ok-ink);border-color:var(--ok-ink)}
+.tick[aria-pressed=true]::before{background:var(--ok-ink);border-color:var(--ok-ink)}
+.copy.ok{background:var(--blue);color:#00131C}
+details{background:var(--panel);border:1px solid var(--line);border-radius:14px;margin:14px 0;padding:0 14px}
+summary{cursor:pointer;min-height:48px;display:flex;align-items:center;font-family:"Barlow Condensed",sans-serif;font-size:22px;font-weight:700}
+details h4{margin:12px 0 4px;font-size:16px}
+.task{display:flex;gap:10px;align-items:flex-start;padding:6px 0;cursor:pointer}
+.task input{width:22px;height:22px;flex:none;margin-top:1px;accent-color:var(--blue)}
+.task input:checked+span{color:var(--mut);text-decoration:line-through}
+ol,ul{padding-left:20px;margin:6px 0 14px}li{margin:5px 0}
+.note{font-size:13px;color:var(--mut)}
+@media (prefers-reduced-motion:reduce){.fill{transition:none}}
+</style>
+</head>
+<body>
+<header>
+ <h1>Planning NBA France</h1>
+ <p>5 clips par jour, publiés à la main sur TikTok, Instagram et YouTube Shorts.</p>
+ <div class="bar"><div class="fill" id="fill"></div></div>
+ <div class="stats"><span id="total"></span><span id="sync">Cases enregistrées sur cet appareil</span></div>
+</header>
+<main>
+ <nav class="scroll" id="days" aria-label="Jours"></nav>
+ <div class="dayhead"><h2 id="dayTitle"></h2><span id="dayCount"></span></div>
+ <div id="posts"></div>
+
+ <details id="howto">
+  <summary>Poster depuis le téléphone</summary>
+  <ol>
+   <li>Sur le PC : dans <code>video-maker/output/clips</code>, il y a un dossier par jour (« 01 - jeudi 10 décembre »…) avec les vidéos du jour dans l'ordre (1 - 12h30…, 2 - 17h30…) et un fichier légendes.txt. Glisse le dossier du jour sur drive.google.com.</li>
+   <li>Sur le téléphone, dans l'appli Google Drive : ouvre la vidéo indiquée par le post → ⋮ → <b>Envoyer une copie</b> → <b>Enregistrer la vidéo</b> (iPhone) ou <b>Télécharger</b> (Android).</li>
+   <li>TikTok : + → choisis la vidéo → Suivant → colle la légende (bouton Copier TikTok) → Publier.</li>
+   <li>Instagram : + → Reel → la vidéo → colle la légende Insta → Partager.</li>
+   <li>YouTube : + → Importer une vidéo → la vidéo → colle le titre, puis la description → Importer en tant que Short.</li>
+   <li>Coche chaque plateforme ici, puis soumets les 3 liens dans Content Rewards.</li>
+  </ol>
+ </details>
+
+ <details id="setup">
+  <summary>Mise en place des comptes</summary>
+  <div id="setupList"></div>
+ </details>
+
+ <details>
+  <summary>Règles de la campagne</summary>
+  <ul>
+   <li>Ne rien ajouter dans l'appli : ni musique, ni voix, ni filtre, ni texte en plus. C'est interdit par la campagne.</li>
+   <li>La légende copiée contient déjà la mention, les hashtags obligatoires et « Retrouvez la NBA sur Prime Video. » : ne pas les enlever.</li>
+   <li>Même clip sur les 3 plateformes, dans l'ordre du planning. En retard ? Continue simplement dans l'ordre.</li>
+   <li>48 h après : chaque post doit avoir au moins 3 000 vues, 0,2 % d'engagement et 50 % de vues en France (statistiques de l'appli).</li>
+   <li>Espace les posts d'au moins 2 h. Créneaux conseillés pour la France : 12h30, 17h30, 19h, 20h30, 22h.</li>
+  </ul>
+ </details>
+ <p class="note">Les cases cochées sont enregistrées sur ton compte Claude quand c'est possible, sinon sur cet appareil.</p>
+</main>
+<script type="application/json" id="data">__DATA__</script>
+<script>
+{
+const DATA = JSON.parse(document.getElementById('data').textContent);
+const START = new Date(__START__);
+const TIMES = __TIMES__;
+const DAYS = ["dimanche","lundi","mardi","mercredi","jeudi","vendredi","samedi"];
+const MONTHS = ["janvier","février","mars","avril","mai","juin","juillet","août","septembre","octobre","novembre","décembre"];
+const SETUP = [
+ ["Les 3 comptes", ["Même nom et même photo de profil sur TikTok, Instagram et YouTube",
+   "Comptes publics, appli en français, région : France",
+   "Bio : « Les meilleures actions NBA en français 🏀 Retrouvez la NBA sur Prime Video »"]],
+ ["TikTok", ["Compte créé", "Suivre @cliphausinc, @petersint et @jamespfetter (obligatoire)", "Suivre @primevideosportfr",
+   "Avant le 1er post : 10 min à regarder et aimer des vidéos NBA en français"]],
+ ["Instagram", ["Créer le compte", "Paramètres → Type de compte → compte professionnel « Créateur » (statistiques par pays)",
+   "Suivre @cliphausinc, @peter.sint et @jamesfettr (obligatoire)", "Suivre @primevideosportfr"]],
+ ["YouTube", ["Créer la chaîne (appli YouTube → Vous → Créer une chaîne)", "YouTube Studio → Paramètres → Pays : France",
+   "S'abonner à @PrimeVideoSportFR"]],
+ ["Content Rewards", ["Relier les 3 comptes à Content Rewards", "Rejoindre la campagne NBA France",
+   "Après chaque post : soumettre son lien dans la campagne"]]
+];
+const PLATS = [["tt", "TikTok"], ["ig", "Instagram"], ["yt", "YouTube"]];
+const LS = "nba-planning-v2";
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let state = {};
+try { state = JSON.parse(localStorage.getItem(LS) || "{}") || {}; } catch (e) { state = {}; }
+let col = null;
+const nDays = Math.max(...DATA.map(p => p.d)) + 1;
+const dayDate = d => { const x = new Date(START); x.setDate(x.getDate() + d); return x; };
+const fmt = x => DAYS[x.getDay()] + " " + x.getDate() + " " + MONTHS[x.getMonth()];
+const todayIdx = () => { const t = new Date(); t.setHours(0,0,0,0); return Math.round((t - START) / 864e5); };
+let cur = Math.min(Math.max(todayIdx(), 0), nDays - 1);
+const keyOf = (p, pl) => "p-" + p.k + "-" + pl;
+const postDone = p => PLATS.every(([pl]) => state[keyOf(p, pl)]);
+const dayDone = d => DATA.filter(p => p.d === d).every(postDone);
+
+function persistLocal() { try { localStorage.setItem(LS, JSON.stringify(state)); } catch (e) {} }
+
+function renderDays() {
+  const t = todayIdx();
+  document.getElementById('days').innerHTML = Array.from({length: nDays}, (_, d) => {
+    const x = dayDate(d);
+    const cls = ["chip", d === cur ? "on" : "", dayDone(d) ? "done" : "", d === t ? "today" : ""].join(" ");
+    return `<button class="${cls}" data-day="${d}"><b>J${d + 1}</b>${x.getDate()}/${x.getMonth() + 1}</button>`;
+  }).join("");
+}
+
+function renderPosts() {
+  const list = DATA.filter(p => p.d === cur).sort((a, b) => a.s - b.s);
+  const t = todayIdx();
+  document.getElementById('dayTitle').textContent = "Jour " + (cur + 1) + " — " + fmt(dayDate(cur)) + (cur === t ? " (aujourd'hui)" : "");
+  const n = list.filter(postDone).length;
+  document.getElementById('dayCount').textContent = n + " / " + list.length + " clips postés partout";
+  document.getElementById('posts').innerHTML = list.map(p => {
+    const rows = PLATS.map(([pl, name]) => {
+      const on = !!state[keyOf(p, pl)];
+      const copies = pl === "yt"
+        ? `<button class="copy" data-copy="yt" data-k="${esc(p.k)}">Copier titre</button><button class="copy" data-copy="y" data-k="${esc(p.k)}">Copier description</button>`
+        : `<button class="copy" data-copy="${pl === "tt" ? "t" : "i"}" data-k="${esc(p.k)}">Copier légende</button>`;
+      return `<div class="plat"><button class="tick" aria-pressed="${on}" data-tick="${esc(keyOf(p, pl))}">${name}</button>${copies}</div>`;
+    }).join("");
+    return `<article class="post${postDone(p) ? " done" : ""}">
+      <div class="time">${esc(TIMES[p.s] || "")}</div>
+      <div><h3>${esc(p.h)}</h3><p class="meta">${esc(p.m)} · clip ${String(p.c).padStart(2, "0")}</p>
+      <p class="file">Vidéo : <code>${esc(p.f)}</code></p></div>
+      <div class="plats">${rows}</div></article>`;
+  }).join("");
+}
+
+function renderStats() {
+  const total = DATA.length * PLATS.length;
+  const done = DATA.reduce((a, p) => a + PLATS.filter(([pl]) => state[keyOf(p, pl)]).length, 0);
+  document.getElementById('total').innerHTML = `<b>${done}</b> / ${total} publications · <b>${DATA.filter(postDone).length}</b> / ${DATA.length} clips`;
+  document.getElementById('fill').style.width = (100 * done / total) + "%";
+}
+
+function renderSetup() {
+  document.getElementById('setupList').innerHTML = SETUP.map(([title, tasks], i) =>
+    `<h4>${esc(title)}</h4>` + tasks.map((t, j) => {
+      const k = "s-" + i + "-" + j;
+      return `<label class="task"><input type="checkbox" data-setup="${k}"${state[k] ? " checked" : ""}><span>${esc(t)}</span></label>`;
+    }).join("")).join("");
+}
+
+function render() { renderDays(); renderPosts(); renderStats(); renderSetup(); }
+
+function setKey(k, v) {
+  if (v) state[k] = true; else delete state[k];
+  persistLocal();
+  if (col) {
+    try {
+      const ref = col.doc(k);
+      (v ? ref.set({k: k, v: true}) : ref.delete()).catch(() => {});
+    } catch (e) {}
+  }
+}
+
+async function copyText(text, btn) {
+  try { await navigator.clipboard.writeText(text); }
+  catch (e) {
+    const ta = document.createElement('textarea'); ta.value = text; ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); } catch (e2) {} ta.remove();
+  }
+  const old = btn.textContent; btn.textContent = "Copié ✓"; btn.classList.add('ok');
+  setTimeout(() => { btn.textContent = old; btn.classList.remove('ok'); }, 1500);
+}
+
+document.addEventListener('click', e => {
+  const day = e.target.closest('[data-day]');
+  if (day) { cur = +day.dataset.day; renderDays(); renderPosts(); window.scrollTo({top: 0}); return; }
+  const tick = e.target.closest('[data-tick]');
+  if (tick) { const k = tick.dataset.tick; setKey(k, !state[k]); renderDays(); renderPosts(); renderStats(); return; }
+  const cp = e.target.closest('[data-copy]');
+  if (cp) {
+    const p = DATA.find(x => x.k === cp.dataset.k); if (!p) return;
+    const f = cp.dataset.copy;
+    copyText(f === "i" ? (p.i || p.t) : p[f], cp);
+  }
+});
+document.addEventListener('change', e => {
+  const s = e.target.closest('[data-setup]');
+  if (s) { setKey(s.dataset.setup, s.checked); }
+});
+
+render();
+const chip = document.querySelector('.chip.on'); if (chip) chip.scrollIntoView({inline: "center", block: "nearest"});
+
+(async () => {
+  try {
+    if (!window.claude || !claude.use) return;
+    const db = await claude.use("db"); const user = await claude.use("user");
+    if (!db || !user) return;
+    const id = await user.id();
+    const c = db.collection("data/users/" + id);
+    let first = true;
+    c.onSnapshot(snap => {
+      if (snap.metadata && snap.metadata.fromCache) return;
+      const server = {};
+      snap.docs.forEach(d => { const x = d.data(); if (x && x.k && x.v) server[x.k] = true; });
+      if (first) {
+        first = false; col = c;
+        for (const k of Object.keys(state)) if (!server[k]) { c.doc(k).set({k: k, v: true}).catch(() => {}); server[k] = true; }
+      }
+      state = server; persistLocal(); render();
+      document.getElementById('sync').textContent = "Synchronisé avec ton compte Claude";
+    }, () => {});
+  } catch (e) {}
+})();
+}
+</script>
+</body>
+</html>

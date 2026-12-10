@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Rendu programmatique Remotion : bundle → selectComposition → renderMedia (H.264 + AAC).
 // Usage : node scripts/render.mjs --props render_props.json --public-dir DIR --output out.mp4 [--quality high]
-//         [--browser /path/chrome-headless-shell] [--concurrency N]
+//         [--browser /path/chrome-headless-shell] [--concurrency N] [--composition Main|Clip]
 // Émet des lignes JSON {"event":"progress"|"log", ...} sur stdout (lues par src/render.py).
 
 import fs from 'node:fs';
@@ -68,7 +68,7 @@ const main = async () => {
 
   const composition = await selectComposition({
     serveUrl,
-    id: 'Main',
+    id: args.composition || 'Main',
     inputProps,
     browserExecutable,
     logLevel: 'warn',

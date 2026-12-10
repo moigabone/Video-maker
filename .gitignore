@@ -18,6 +18,8 @@ input/videos/*
 input/audio/*
 !input/videos/.gitkeep
 !input/audio/.gitkeep
+# Vidéos fournies par les campagnes de clipping (droits, ~10 Go)
+input/nba/
 workspace/
 output/
 tests/fixtures/
