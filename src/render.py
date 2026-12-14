@@ -25,6 +25,11 @@ Progress = Callable[[str, float], None]
 QUALITY_PRESETS = ("draft", "medium", "high")
 CONFORM_PAD_SEC = 0.5
 CONFORM_MERGE_GAP_SEC = 2.0
+# Le conform est réduit (lanczos) à la taille qui couvre le cadre × cette marge : en 16:9, un rush 4K devient
+# 1920x1080. Mesuré sur la Corée (2026-12-14) : rendu 109 s → 45 s et image PLUS nette (le lanczos de ffmpeg bat la
+# réduction 4K → 1080 de Chrome ; une marge de 1,25 ajoutait une 2e réduction dans Chrome : 58 s et 15 % de détail
+# perdu). Seuls le punch-in (×1,05) et les filés (floutés) agrandissent un peu l'image.
+CONFORM_COVER_MARGIN = 1.0
 
 
 def _noop(*_: object) -> None:
@@ -87,13 +92,32 @@ def _merge_ranges(ranges: list[_Range]) -> list[_Range]:
     return merged
 
 
-def conform_segment(src: str, start: float, end: float, out: Path, lut: str | None, log: Log = _noop) -> Path:
-    """Extrait [start, end] de l'original en résolution/fps natifs (+ LUT), intermédiaire H.264 quasi sans perte."""
+def conform_size(
+    width: int, height: int, frame_w: int, frame_h: int, margin: float = CONFORM_COVER_MARGIN
+) -> tuple[int, int] | None:
+    """Taille paire du conform : l'original réduit pour couvrir le cadre × `margin` ; None = garder la résolution native."""
+    factor = max(frame_w * margin / width, frame_h * margin / height)
+    if factor >= 1.0:
+        return None
+    return max(2, round(width * factor / 2) * 2), max(2, round(height * factor / 2) * 2)
+
+
+def conform_segment(
+    src: str,
+    start: float,
+    end: float,
+    out: Path,
+    lut: str | None,
+    log: Log = _noop,
+    size: tuple[int, int] | None = None,
+) -> Path:
+    """Extrait [start, end] de l'original (fps natif, réduit à `size` si donné, + LUT), intermédiaire H.264 quasi sans perte."""
     if out.exists() and out.stat().st_size > 0:
         return out
-    filters = [f for f in (lut3d_filter(lut), "format=yuv420p") if f]
+    scale = f"scale={size[0]}:{size[1]}:flags=lanczos" if size else None  # avant la LUT : moins de pixels à étalonner
+    filters = [f for f in (scale, lut3d_filter(lut), "format=yuv420p") if f]
     tmp = out.with_suffix(".tmp.mp4")
-    log(f"conform {Path(src).name} [{start:.2f}-{end:.2f}s]{' + LUT' if lut else ''}")
+    log(f"conform {Path(src).name} [{start:.2f}-{end:.2f}s]{f' {size[0]}x{size[1]}' if size else ''}{' + LUT' if lut else ''}")
     run_ffmpeg([
         "-ss", f"{start:.3f}", "-i", src, "-t", f"{end - start:.3f}",
         "-map", "0:v:0", "-vf", ",".join(filters),
@@ -169,9 +193,11 @@ def prepare_render(
             _Range(max(0.0, r["in_sec"] - CONFORM_PAD_SEC), min(asset.duration, r["out_sec"] + CONFORM_PAD_SEC)) for r in clip_refs
         ])
         lut_tag = f"_lut{short_hash(str(Path(lut).resolve()))}" if lut else ""
+        size = conform_size(asset.width, asset.height, timeline.width, timeline.height)
+        size_tag = f"_{size[0]}x{size[1]}" if size else ""
         for rg in ranges:
-            seg_name = f"{clip_id}_{int(rg.start * 1000)}_{int(rg.end * 1000)}{lut_tag}.mp4"
-            seg = conform_segment(asset.path, rg.start, rg.end, ws.conform / seg_name, lut, log)
+            seg_name = f"{clip_id}_{int(rg.start * 1000)}_{int(rg.end * 1000)}{size_tag}{lut_tag}.mp4"
+            seg = conform_segment(asset.path, rg.start, rg.end, ws.conform / seg_name, lut, log, size=size)
             _link(seg, media_dir / seg_name)
             for ref in clip_refs:
                 if rg.start - 1e-6 <= ref["in_sec"] and ref["out_sec"] <= rg.end + 1e-6:
