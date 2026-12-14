@@ -29,6 +29,29 @@ export type SingleSceneData = SceneBase & {
   switches?: number[];
   /** Clics d'obturateur (s, relatifs à la scène). */
   clicks?: number[];
+  /** Filé (flou de mouvement horizontal) depuis le plan précédent. */
+  whip_in?: boolean;
+  /** La personne détourée passe devant les titres. */
+  subject_front?: boolean;
+  /** Instants (s, relatifs) où la personne est remplie de blanc pendant 3 images. */
+  silhouettes?: number[];
+  /** Clones : la personne d'un autre moment du même plan fixe, visible de `at` à la fin. */
+  clones?: CloneLayer[];
+  /** Détourage de la personne (rempli par render.py si subject_front ou silhouettes). */
+  subject_matte?: MatteRef | null;
+};
+
+/** Séquence PNG RGBA (une image par frame de scène) dans render_public : `${dir}/0000.png`… */
+export type MatteRef = {
+  dir: string;
+  count: number;
+};
+
+export type CloneLayer = {
+  clip: ClipRef;
+  at: number;
+  /** Détourage par différence au fond médian (rempli par render.py). */
+  matte?: MatteRef | null;
 };
 
 export type NineGridSceneData = SceneBase & {
@@ -59,9 +82,11 @@ export type ShutterFlashData = {
   type: 'shutter_flash';
   at: number;
   frames: number;
-  /** warm = light leak orangé, red = voile rouge (temps fort) */
-  color: 'white' | 'black' | 'warm' | 'red';
+  /** warm = light leak orangé, red = voile rouge (temps fort), negative = image inversée */
+  color: FlashColor;
 };
+
+export type FlashColor = 'white' | 'black' | 'warm' | 'red' | 'negative';
 
 export type KineticTitleData = {
   type: 'kinetic_title';
@@ -72,7 +97,8 @@ export type KineticTitleData = {
   /** split = mots écartés à gauche et à droite du cadre */
   position: 'center' | 'top' | 'bottom' | 'lower_third' | 'split';
   animation: 'spring_up' | 'scale_in' | 'letter_stagger' | 'fade';
-  style: 'minimal' | 'bold' | 'outline';
+  /** giant = mot géant ajusté à la largeur du cadre */
+  style: 'minimal' | 'bold' | 'outline' | 'giant';
   color: string;
 };
 
@@ -88,7 +114,20 @@ export type SfxData = {
   src?: string;
 };
 
-export type Overlay = CameraHudData | ShutterFlashData | KineticTitleData | SfxData;
+/** Fenêtre : un autre plan s'ouvre dans un rectangle par-dessus l'image. */
+export type InsetData = {
+  type: 'inset';
+  start: number;
+  end: number;
+  clip: ClipRef;
+  /** Centre (fractions du cadre) */
+  x: number;
+  y: number;
+  /** Largeur (fraction de la largeur du cadre) ; même rapport largeur/hauteur que le cadre */
+  width: number;
+};
+
+export type Overlay = CameraHudData | ShutterFlashData | KineticTitleData | SfxData | InsetData;
 
 export type AudioTrack = {
   audio_id?: string | null;

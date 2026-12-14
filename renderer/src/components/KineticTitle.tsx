@@ -3,12 +3,15 @@ import {AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig} from
 import type {KineticTitleData} from '../types';
 import {FONT_SANS, unit} from '../types';
 
-const STYLE_PRESETS: Record<KineticTitleData['style'], (u: number, color: string) => React.CSSProperties> = {
+const STYLE_PRESETS: Record<KineticTitleData['style'], (u: number, color: string, giant: number) => React.CSSProperties> = {
   minimal: (u, color) => ({fontSize: 76 * u, fontWeight: 300, letterSpacing: '0.22em', textTransform: 'uppercase', color}),
   bold: (u, color) => ({fontSize: 132 * u, fontWeight: 800, letterSpacing: '-0.02em', textTransform: 'uppercase', color,
     textShadow: `0 ${6 * u}px ${24 * u}px rgba(0,0,0,0.45)`}),
   outline: (u, color) => ({fontSize: 132 * u, fontWeight: 800, letterSpacing: '0.02em', textTransform: 'uppercase',
     color: 'transparent', WebkitTextStroke: `${3 * u}px ${color}`}),
+  // Mot géant : taille ajustée pour remplir la largeur (titre derrière la personne, nom du lieu en rouge).
+  giant: (_u, color, giant) => ({fontSize: giant, fontWeight: 900, letterSpacing: '-0.045em', textTransform: 'uppercase', color,
+    lineHeight: 0.9}),
 };
 
 const POSITION: Record<KineticTitleData['position'], React.CSSProperties> = {
@@ -86,7 +89,9 @@ const StackedTitle: React.FC<{overlay: KineticTitleData; durationInFrames: numbe
   const enter = spring({frame, fps, durationInFrames: Math.min(20, durationInFrames), config: {damping: 200, stiffness: 140, mass: 0.7}});
   const exitStart = Math.max(1, durationInFrames - Math.min(8, Math.floor(durationInFrames / 3)));
   const exit = interpolate(frame, [exitStart, durationInFrames], [1, 0], {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'});
-  const base = STYLE_PRESETS[overlay.style](u, overlay.color || '#FFFFFF');
+  const longest = Math.max(1, ...overlay.text.trim().split(/\s+/).map((w) => w.length));
+  const giant = Math.min(380 * u, (width - 128 * u) / (longest * 0.66));
+  const base = STYLE_PRESETS[overlay.style](u, overlay.color || '#FFFFFF', giant);
 
   let transform = 'none';
   let opacity = enter * exit;

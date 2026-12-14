@@ -42,11 +42,13 @@ src/director.py         brief + catalogue + audio → TimelineDraft (LLM) → Ti
 src/style_learner.py    montages d'exemple → StyleProfile agrégé (coupes + coupes cachées sous flash, BPM, coups forts, look,
                         effets : flashs et couleur, clignotements ; lectures Claude/manuelles + synthèse) → styles/
 src/sfx_bank.py         banque de bruitages : extraction (silences retirés, normalisé), point d'impact `hit_sec`, manifeste
+src/mattes.py           détourages PNG RGBA par frame (personne : U2Net ONNX ; clones : différence au fond médian × personne)
 src/render.py           conform des originaux (+LUT) / proxies → render_public (hard links) + render_props.json → node
 renderer/               projet Remotion 4 (TS + React 19)
   src/Root.tsx            <Composition id="Main"> + calculateMetadata (format/fps/durée depuis les props)
   src/MainComposition.tsx scènes + <Audio> (audio_start_offset) + calques d'overlays
-  src/components/         SingleClip, NineGridScene, CameraHudOverlay, ShutterFlash, KineticTitle
+  src/components/         SingleClip (+ filés, clones, silhouette, SubjectFront), NineGridScene, CameraHudOverlay,
+                          ShutterFlash, KineticTitle, InsetWindow
   scripts/render.mjs      bundle + selectComposition + renderMedia (h264/aac), progression JSON sur stdout
 styles/                 styles appris versionnés (cinematic-travel : style unique de l'utilisateur, complété au fil des exemples)
 tests/test_smoke_e2e.py fixtures ffmpeg → ingest → audio → validateur (mock) → rendu Remotion → ffprobe → learn-style
@@ -62,6 +64,7 @@ tests/test_smoke_e2e.py fixtures ffmpeg → ingest → audio → validateur (moc
 | `timeline.draft.json` | direct | sortie brute du LLM (`TimelineDraft`) pour debug |
 | `validation_report.json` | direct/validate | corrections appliquées par le validateur (snaps, clamps, substitutions) |
 | `proxies/` `contact_sheets/` `conform/` | analyze / render | médias dérivés |
+| `mattes/` | render | détourages en cache (une séquence PNG par plan/moment, clé = média + plage + taille) |
 | `render_public/` `render_props.json` | render/preview | dossier public Remotion (hard links : le serveur Remotion refuse les symlinks) + props |
 
 ## Schémas clés (src/schemas.py)
@@ -72,11 +75,17 @@ tests/test_smoke_e2e.py fixtures ffmpeg → ingest → audio → validateur (moc
 - `scenes` : union discriminée par `type` — `single` (`clip`, `zoom_punch`) | `nine_grid` (`cells` ×9, `reveal` `all|beats`, `reveal_times`).
 - `ClipRef` : `clip_id`, `in_sec`, `out_sec`, `speed`, `path` (original absolu, rempli par le validateur).
   Invariant : `out_sec - in_sec == (end - start) * speed`.
-- `overlays` : `camera_hud` | `shutter_flash` (`at`, `frames` 2–4, `color` white|black|warm = light leak|red = voile rouge) |
-  `kinetic_title` (`position` center|top|bottom|lower_third|split = deux mots écartés gauche/droite ; `color` hex) |
+- `overlays` : `camera_hud` | `shutter_flash` (`at`, `frames` 2–4, `color` white|black|warm = light leak|red = voile rouge|
+  negative = image inversée) |
+  `kinetic_title` (`position` center|top|bottom|lower_third|split = deux mots écartés gauche/droite ; `style`
+  minimal|bold|outline|giant = un mot sur toute la largeur ; `color` hex) | `inset` (fenêtre d'un autre plan : `clip`,
+  centre `x`/`y`, `width` en fraction du cadre, même format que le cadre) |
   `sfx` (`at` = instant où tombe l'impact du son, `sound` = nom dans la banque, `volume` ; `hit_sec`/`duration` remplis
   par le validateur ; le son démarre à `at - hit_sec`). `single` peut aussi porter `alt` + `switches` (clignotement
-  entre deux moments d'un plan fixe) et `clicks` (clics synthétiques).
+  entre deux moments d'un plan fixe), `clicks` (clics synthétiques), `whip_in` (filé depuis le plan précédent : flou
+  horizontal SVG + glissement, jamais sur la 1re scène), `subject_front` (la personne détourée repasse au-dessus des
+  titres = titre derrière la personne), `silhouettes` (instants où la personne est remplie de blanc 3 images) et
+  `clones` (`CloneLayer` : `clip` = même rush à un autre moment, `at` = apparition ; plage = (durée − at) × speed).
 - `StyleProfile` v2 (styles/*.json) : un style = plusieurs `examples` (`StyleExample` : sha256, coupes,
   `pacing`, `look`, `reading` propres à chaque montage) + agrégats `pacing`/`look` + `reading` de synthèse
   (`summary`, `structure`, `title_style`, `transitions`, `color_grade`, `editing_rules`, `source`
@@ -95,6 +104,9 @@ tests/test_smoke_e2e.py fixtures ffmpeg → ingest → audio → validateur (moc
 4. Chaque cut est snappé au beat/onset le plus proche si |Δ| ≤ 120 ms (priorité strong_beats/downbeats > beats > onsets), puis quantifié à la frame.
 5. Overlays bornés à `[0, duration_sec]`, flashs snappés sur cut/strong beat ; bruitages snappés sur cut > strong beat >
    beat > onset, son absent de la banque (ou de la machine) supprimé (`sfx_dropped`).
+6. Effets : `whip_in` faux sur la 1re scène ; silhouettes dans `[0, durée − 3 images]` ; clone trop près de la fin de
+   scène supprimé (`clone_dropped`), clone pris dans un autre rush signalé (`clone_other_clip`) ; plage source des
+   fenêtres (`inset`) et clones clampée comme celle des plans.
 
 ## Conventions
 
@@ -125,9 +137,23 @@ tests/test_smoke_e2e.py fixtures ffmpeg → ingest → audio → validateur (moc
 - `cinematic-travel` : 12 exemples (le 2026-12-14), lectures et synthèse rédigées à la main (`manual`). Constats mesurés :
   ~75 % des coupes sur un coup fort de la musique (pas sur chaque beat), plan médian 0,6 s, flashs dans 6 exemples
   sur 10 mesurés (87 % sur une coupe, surtout brûlures rouge→crème et blancs), clignotement dans 2.
-- Effets vus dans les exemples mais **pas encore dans le moteur** : image négative d'une frame, silhouette du sujet
-  remplie de blanc, titre derrière le sujet, clones sur plan fixe, fenêtres d'autres plans incrustées, filés (whip pan),
-  main devant l'objectif (à filmer), texte qui change de couleur sur un temps.
+- Effets des exemples **dans le moteur** depuis le 2026-12-14 : image négative, silhouette blanche, titre derrière la
+  personne, clones, fenêtres incrustées, filés. **Pas encore** : main devant l'objectif (à filmer), texte qui change de
+  couleur sur un temps.
+
+## Détourages (`src/mattes.py`)
+
+- Générés par `prepare_render` pour les scènes `subject_front` / `silhouettes` / `clones`, à partir des médias déjà
+  placés dans `render_public` (mêmes couleurs, LUT comprise) : image k = instant `in_sec + k*speed/fps` (comme
+  Remotion), cadrage `cover` à la taille de la composition. PNG RGBA (pixels transparents à zéro), cache
+  `workspace/mattes/`, liens dans `render_public/mattes/` ; le renderer lit `subject_matte` / `clones[].matte`
+  (`{dir, count}`). Échec → effet retiré de la scène, le rendu continue.
+- Personne : U2Net human seg (`models/u2net_human_seg.onnx`, ≈170 Mo, **gitignoré**, téléchargé au premier besoin depuis
+  les releases rembg), onnxruntime CPU, lissage temporel 3 images. Clones : écart au fond médian du plan (tous ses
+  segments, 3 images/s) × masque de personne élargi → seules les personnes qui bougent sont clonées (pas les voitures ni
+  la pluie). Il faut un plan sur trépied où la personne traverse le cadre ; > 35 % de l'image qui bouge = avertissement.
+- Le calque « sujet devant » et les clones reprennent exactement le mouvement de la scène (`useSceneMotion` : punch-in
+  et filés) pour rester superposés au pixel.
 
 ## Bruitages (`assets/sfx/`)
 

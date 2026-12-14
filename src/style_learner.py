@@ -41,11 +41,13 @@ SAMPLE_FPS = 10
 BEAT_TOLERANCE = 0.080
 
 TOOLBOX = """Outils du monteur automatique : plans `single` (avec zoom_punch), mosaïque `nine_grid`, `camera_hud`,
-`shutter_flash` (white / black / warm = light leak / red = voile rouge, 2-4 frames), `kinetic_title` (positions
-center / top / bottom / lower_third / split = deux mots écartés gauche-droite ; animations spring_up / scale_in /
-letter_stagger / fade ; styles minimal / bold / outline ; couleur libre), clignotement sur plan fixe (calque `alt` +
-`switches`), bruitages de la banque (`sfx` : riser, clic, déclencheur, ding, impact), vitesse de lecture, cuts
-calés sur les coups forts de la musique."""
+`shutter_flash` (white / black / warm = light leak / red = voile rouge / negative = image négative, 2-4 frames),
+`kinetic_title` (positions center / top / bottom / lower_third / split = deux mots écartés gauche-droite ; animations
+spring_up / scale_in / letter_stagger / fade ; styles minimal / bold / outline ; couleur libre), clignotement sur plan
+fixe (calque `alt` + `switches`), bruitages de la banque (`sfx` : riser, clic, déclencheur, ding, impact), filé entre
+deux plans (`whip_in`), titre derrière la personne (`subject_front`), silhouette de la personne remplie de blanc
+(`silhouettes`), clones de la personne sur plan fixe (`clones`), fenêtres d'autres plans incrustées (`inset`),
+vitesse de lecture, cuts calés sur les coups forts de la musique."""
 
 
 def _noop(_: str) -> None:

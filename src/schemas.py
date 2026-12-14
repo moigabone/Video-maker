@@ -211,6 +211,13 @@ class _SceneBase(StrictModel):
         return self
 
 
+class CloneLayer(StrictModel):
+    """Un clone : la personne détourée d'un autre moment du plan fixe, visible de `at` à la fin de la scène."""
+
+    clip: ClipRef = Field(description="Même cadre fixe (en général le même rush), à un autre moment")
+    at: float = Field(ge=0, description="Apparition (s, relatif à la scène)")
+
+
 class SingleScene(_SceneBase):
     type: Literal["single"] = "single"
     clip: ClipRef
@@ -223,8 +230,20 @@ class SingleScene(_SceneBase):
         default_factory=list, description="Instants (s, relatifs à la scène) où l'image bascule entre clip et alt ; commence sur clip"
     )
     clicks: list[float] = Field(default_factory=list, description="Clics d'obturateur (son), en s relatives à la scène")
+    whip_in: bool = Field(default=False, description="Filé (flou de mouvement horizontal) depuis le plan précédent")
+    subject_front: bool = Field(default=False, description="La personne détourée passe devant les titres (titre derrière le sujet)")
+    silhouettes: list[float] = Field(
+        default_factory=list, description="Instants (s, relatifs) où la personne est remplie de blanc pendant 3 images"
+    )
+    clones: list[CloneLayer] = Field(
+        default_factory=list, description="Clones : la personne d'autres moments du même plan fixe apparaît en plus (détourage par différence)"
+    )
 
     def clip_refs(self) -> list[ClipRef]:
+        return [self.clip] + ([self.alt] if self.alt else []) + [c.clip for c in self.clones]
+
+    def full_length_refs(self) -> list[ClipRef]:
+        """Refs qui couvrent toute la durée de la scène (invariant out-in == durée * speed)."""
         return [self.clip] + ([self.alt] if self.alt else [])
 
 
@@ -271,7 +290,9 @@ class ShutterFlash(StrictModel):
     type: Literal["shutter_flash"] = "shutter_flash"
     at: float = Field(ge=0)
     frames: int = Field(default=3, ge=2, le=4)
-    color: Literal["white", "black", "warm", "red"] = Field(default="white", description="warm = light leak orangé, red = voile rouge")
+    color: Literal["white", "black", "warm", "red", "negative"] = Field(
+        default="white", description="warm = light leak orangé, red = voile rouge, negative = image inversée"
+    )
 
 
 class KineticTitle(_OverlayWindow):
@@ -282,7 +303,9 @@ class KineticTitle(_OverlayWindow):
         default="center", description="split = mots écartés à gauche et à droite du cadre"
     )
     animation: Literal["spring_up", "scale_in", "letter_stagger", "fade"] = "spring_up"
-    style: Literal["minimal", "bold", "outline"] = "minimal"
+    style: Literal["minimal", "bold", "outline", "giant"] = Field(
+        default="minimal", description="giant = un mot géant sur toute la largeur (idéal derrière la personne)"
+    )
     color: str = "#FFFFFF"
 
 
@@ -297,7 +320,17 @@ class SfxOverlay(StrictModel):
     duration: float | None = Field(default=None, description="Durée du son (remplie par le validateur)")
 
 
-Overlay = Annotated[Union[CameraHudOverlay, ShutterFlash, KineticTitle, SfxOverlay], Field(discriminator="type")]
+class InsetOverlay(_OverlayWindow):
+    """Fenêtre : un autre plan s'ouvre dans un rectangle par-dessus l'image (incrustation)."""
+
+    type: Literal["inset"] = "inset"
+    clip: ClipRef
+    x: float = Field(default=0.5, ge=0, le=1, description="Centre horizontal (fraction de la largeur)")
+    y: float = Field(default=0.5, ge=0, le=1, description="Centre vertical (fraction de la hauteur)")
+    width: float = Field(default=0.45, ge=0.15, le=0.9, description="Largeur (fraction de la largeur du cadre)")
+
+
+Overlay = Annotated[Union[CameraHudOverlay, ShutterFlash, KineticTitle, SfxOverlay, InsetOverlay], Field(discriminator="type")]
 
 
 class AudioTrackRef(StrictModel):
@@ -341,6 +374,21 @@ class DraftClip(StrictModel):
     speed: float = Field(description="Vitesse de lecture : 1.0 normal, 0.5 ralenti, 2.0 accéléré")
 
 
+class DraftClone(StrictModel):
+    in_sec: float = Field(description="Moment du même rush où la personne est ailleurs dans le cadre")
+    at: float = Field(description="Apparition du clone (s, relatif au début de la scène), sur un beat")
+
+
+class DraftInset(StrictModel):
+    start: float
+    end: float
+    clip_id: str
+    in_sec: float
+    x: float = Field(description="Centre horizontal 0-1")
+    y: float = Field(description="Centre vertical 0-1")
+    width: float = Field(description="Largeur 0.25-0.6 du cadre")
+
+
 class DraftScene(StrictModel):
     type: Literal["single", "nine_grid"] = Field(description="single = plein écran, nine_grid = mosaïque 3x3")
     start: float = Field(description="Début de la scène sur la timeline (s) — doit tomber sur un beat")
@@ -350,6 +398,10 @@ class DraftScene(StrictModel):
     grid_reveal: Literal["all", "beats"] = Field(description="nine_grid : tout d'un coup ou case par case sur les beats")
     section: SectionLabel = Field(description="Section musicale couverte par la scène")
     intent: str = Field(description="Pourquoi ce plan ici (court)")
+    whip_in: bool = Field(description="Filé depuis le plan précédent (flou de mouvement), false pour la 1re scène")
+    subject_front: bool = Field(description="Titre derrière la personne : la personne détourée passe devant le texte")
+    silhouette: bool = Field(description="Silhouette blanche de la personne sur les 3 premières images (coupe forte)")
+    clones: list[DraftClone] = Field(description="Clones sur plan fixe uniquement (motion static), sinon liste vide")
 
 
 class DraftHud(StrictModel):
@@ -362,7 +414,9 @@ class DraftHud(StrictModel):
 
 class DraftFlash(StrictModel):
     at: float = Field(description="Instant du flash sur la timeline (s), sur un temps fort")
-    color: Literal["white", "black", "warm", "red"] = Field(description="warm = light leak orangé (transition chaude), red = voile rouge sur un temps fort")
+    color: Literal["white", "black", "warm", "red", "negative"] = Field(
+        description="warm = light leak orangé (transition chaude), red = voile rouge sur un temps fort, negative = image inversée 1-2 images"
+    )
     frames: int = Field(description="Durée en frames, entre 2 et 4")
 
 
@@ -375,7 +429,7 @@ class DraftTitle(StrictModel):
         description="split = 2 mots écartés gauche/droite, apparition mot par mot"
     )
     animation: Literal["spring_up", "scale_in", "letter_stagger", "fade"]
-    style: Literal["minimal", "bold", "outline"]
+    style: Literal["minimal", "bold", "outline", "giant"] = Field(description="giant = mot géant sur toute la largeur")
     color: str = Field(description="Couleur hex du titre : #FFFFFF (blanc) ou #E50914 (rouge, mot géant du lieu)")
 
 
@@ -394,6 +448,7 @@ class TimelineDraft(StrictModel):
     shutter_flashes: list[DraftFlash]
     titles: list[DraftTitle]
     sound_effects: list[DraftSfx] = Field(description="Bruitages de la banque, liste vide si aucun")
+    insets: list[DraftInset] = Field(description="Fenêtres d'autres plans incrustées, liste vide si aucune")
     editing_notes: str = Field(description="Résumé de la logique de montage")
 
 

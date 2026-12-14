@@ -8,6 +8,7 @@ import subprocess
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
+from collections.abc import Iterator
 
 
 class FFmpegError(RuntimeError):
@@ -37,6 +38,27 @@ def ffmpeg_stdout(args: list[str], *, timeout: float | None = None) -> bytes:
         tail = "\n".join(proc.stderr.decode("utf-8", "replace").strip().splitlines()[-15:])
         raise FFmpegError(f"ffmpeg a échoué ({proc.returncode}) : {' '.join(cmd)}\n{tail}")
     return proc.stdout
+
+
+def ffmpeg_frames(args: list[str], width: int, height: int, channels: int = 3) -> Iterator[bytes]:
+    """Lance ffmpeg (sortie `-f rawvideo -pix_fmt rgb24 -`) et rend les images une par une (sans tout charger)."""
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", *args]
+    size = width * height * channels
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    assert proc.stdout is not None and proc.stderr is not None
+    try:
+        while True:
+            buf = proc.stdout.read(size)
+            if len(buf) < size:
+                break
+            yield buf
+    finally:
+        proc.stdout.close()
+        err = proc.stderr.read()
+        code = proc.wait()
+    if code != 0:
+        tail = "\n".join(err.decode("utf-8", "replace").strip().splitlines()[-15:])
+        raise FFmpegError(f"ffmpeg a échoué ({code}) : {' '.join(cmd)}\n{tail}")
 
 
 def ffprobe_json(path: str | Path) -> dict:

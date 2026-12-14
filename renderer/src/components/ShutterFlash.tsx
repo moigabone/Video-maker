@@ -1,17 +1,24 @@
 import React from 'react';
 import {AbsoluteFill, Easing, interpolate, useCurrentFrame, useVideoConfig} from 'remotion';
+import type {FlashColor} from '../types';
 
 /**
  * Flash obturateur (2 à 4 frames) : plein cadre blanc ou noir qui décroît très vite, avec deux
  * lames horizontales qui se rouvrent pour évoquer le rideau de l'obturateur.
  * `warm` : light leak orangé (brûlure de pellicule) qui balaie le cadre en se dissipant.
+ * `negative` : l'image passe en négatif le temps du flash.
  */
-export const ShutterFlash: React.FC<{color: 'white' | 'black' | 'warm' | 'red'; frames: number}> = ({color, frames}) => {
+export const ShutterFlash: React.FC<{color: FlashColor; frames: number}> = ({color, frames}) => {
   const frame = useCurrentFrame();
   const {height} = useVideoConfig();
   const n = Math.max(2, Math.min(4, frames));
   const t = interpolate(frame, [0, n], [0, 1], {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'});
   const opacity = interpolate(t, [0, 1], [1, 0], {easing: Easing.out(Easing.quad)});
+
+  if (color === 'negative') {
+    // Image négative : blanc en « différence » = inversion exacte des couleurs, franche (pas de fondu).
+    return <AbsoluteFill style={{pointerEvents: 'none', backgroundColor: '#FFF', mixBlendMode: 'difference'}} />;
+  }
 
   if (color === 'red') {
     // Voile rouge : l'image reste lisible sous une teinte rouge saturée qui s'éteint (temps fort).

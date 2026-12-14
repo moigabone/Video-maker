@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -12,9 +13,10 @@ from pathlib import Path
 from typing import Literal
 
 from .config import RENDERER_DIR, Workspace
-from .ffmpeg_utils import ffprobe_json, lut3d_filter, run_ffmpeg
+from .ffmpeg_utils import FFmpegError, ffprobe_json, lut3d_filter, run_ffmpeg
 from .ingest import short_hash
 from .schemas import MediaCatalog, Timeline, save_json
+from .mattes import MatteError, clone_matte, link_matte, subject_matte
 from .sfx_bank import available_sounds, sound_path
 
 Log = Callable[[str], None]
@@ -135,8 +137,12 @@ def prepare_render(
     for scene in data["scenes"]:
         if scene["type"] == "single":
             refs.extend([scene["clip"]] + ([scene["alt"]] if scene.get("alt") else []))
+            refs.extend(c["clip"] for c in scene.get("clones") or [])
         else:
             refs.extend(scene["cells"])
+    for ov in data["overlays"]:
+        if ov["type"] == "inset":
+            refs.append(ov["clip"])  # fenêtre d'un autre plan
 
     by_clip: dict[str, list[dict]] = {}
     for ref in refs:
@@ -190,6 +196,8 @@ def prepare_render(
     if missing:
         raise RenderError(f"Média non résolu pour : {sorted(set(missing))}")
 
+    _prepare_mattes(data, ws, log)
+
     if data.get("audio"):
         a = data["audio"]
         asset = catalog.audio_asset(audio_id=a.get("audio_id"), path=a.get("path"))
@@ -204,6 +212,52 @@ def prepare_render(
 
     save_json({"timeline": data, "previewMode": mode == "preview"}, ws.render_props)
     return ws.render_props
+
+
+def _to_frame(t: float, fps: int) -> int:
+    return math.floor(t * fps + 0.5)  # = Math.round côté renderer
+
+
+def _prepare_mattes(data: dict, ws: Workspace, log: Log) -> None:
+    """Détourages des scènes à effets « sujet » (silhouette, titre derrière la personne, clones).
+
+    Les images sont lues dans les médias déjà placés dans render_public (mêmes couleurs, même cadrage que la vidéo).
+    Échec d'un détourage → effet retiré de la scène (le rendu continue).
+    """
+    mattes_dir = ws.render_public / "mattes"
+    if mattes_dir.exists():
+        shutil.rmtree(mattes_dir)
+    fps, size = int(data["fps"]), (int(data["width"]), int(data["height"]))
+    cache = ws.root / "mattes"
+    for k, scene in enumerate(data["scenes"]):
+        if scene["type"] != "single":
+            continue
+        n = _to_frame(scene["end"], fps) - _to_frame(scene["start"], fps)
+        clip = scene["clip"]
+        if scene.get("subject_front") or scene.get("silhouettes"):
+            try:
+                folder = subject_matte(ws.render_public / clip["src"], clip["in_sec"], clip["speed"], n, fps, size, cache, log)
+                scene["subject_matte"] = link_matte(folder, ws.render_public, _link)
+            except (MatteError, FFmpegError, OSError) as e:
+                log(f"scene[{k}] : détourage impossible ({e}) → titre devant / silhouette retirés")
+                scene["subject_front"], scene["silhouettes"] = False, []
+        clones = scene.get("clones") or []
+        if clones:
+            same = [r for r in [clip] + [c["clip"] for c in clones] if r["clip_id"] == clip["clip_id"]]
+            plate_sources = sorted({str(ws.render_public / r["src"]) for r in same})
+            kept = []
+            for j, c in enumerate(clones):
+                ref = c["clip"]
+                count = n - _to_frame(c["at"], fps)
+                try:
+                    plates = plate_sources if ref["clip_id"] == clip["clip_id"] else [str(ws.render_public / ref["src"])]
+                    folder = clone_matte(ws.render_public / ref["src"], ref["in_sec"], ref["speed"], count, fps, size,
+                                         plates, cache, log)
+                    c["matte"] = link_matte(folder, ws.render_public, _link)
+                    kept.append(c)
+                except (MatteError, FFmpegError, OSError) as e:
+                    log(f"scene[{k}].clone[{j}] : détourage impossible ({e}) → clone retiré")
+            scene["clones"] = kept
 
 
 def _node_cmd(props: Path, public_dir: Path, output: Path, quality: str, concurrency: int | None) -> list[str]:

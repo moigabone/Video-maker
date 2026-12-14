@@ -42,3 +42,6 @@ brief.txt
 
 # Bruitages extraits de vidéos tierces (licence inconnue) : seul le manifeste assets/sfx/bank.json est versionné
 assets/sfx/bank/
+
+# modèles ONNX téléchargés (détourage)
+models/

@@ -17,6 +17,7 @@ dependencies = [
     "scenedetect[opencv-headless]>=0.6.4",
     "faster-whisper>=1.2",
     "pyyaml>=6.0",
+    "onnxruntime>=1.17",
 ]
 
 [dependency-groups]

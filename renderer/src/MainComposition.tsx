@@ -1,10 +1,11 @@
 import React from 'react';
 import {AbsoluteFill, Audio, interpolate, Sequence, staticFile, useVideoConfig} from 'remotion';
 import {CameraHudOverlay} from './components/CameraHudOverlay';
+import {InsetWindow} from './components/InsetWindow';
 import {KineticTitle} from './components/KineticTitle';
 import {NineGridScene} from './components/NineGridScene';
 import {ShutterFlash} from './components/ShutterFlash';
-import {SingleClip} from './components/SingleClip';
+import {SingleClip, SubjectFront} from './components/SingleClip';
 import {AudioTrack, RenderProps, toFrame} from './types';
 
 const MusicTrack: React.FC<{audio: AudioTrack; totalFrames: number}> = ({audio, totalFrames}) => {
@@ -27,6 +28,11 @@ const MusicTrack: React.FC<{audio: AudioTrack; totalFrames: number}> = ({audio, 
 export const MainComposition: React.FC<RenderProps> = ({timeline}) => {
   const {fps, durationInFrames} = useVideoConfig();
   const f = (t: number) => toFrame(t, fps);
+  // Filé de sortie : la scène suivante entre en filé.
+  const whipOut = (i: number): boolean => {
+    const next = timeline.scenes[i + 1];
+    return Boolean(next && next.type === 'single' && next.whip_in);
+  };
 
   return (
     <AbsoluteFill style={{backgroundColor: '#000'}}>
@@ -38,7 +44,24 @@ export const MainComposition: React.FC<RenderProps> = ({timeline}) => {
         return (
           <Sequence key={`scene-${i}`} from={from} durationInFrames={duration} premountFor={Math.round(fps / 2)}
             name={`${scene.type} #${i}`}>
-            {scene.type === 'single' ? <SingleClip scene={scene} /> : <NineGridScene scene={scene} />}
+            {scene.type === 'single' ? (
+              <SingleClip scene={scene} durationInFrames={duration} whipOut={whipOut(i)} />
+            ) : (
+              <NineGridScene scene={scene} />
+            )}
+          </Sequence>
+        );
+      })}
+
+      {/* Fenêtres d'autres plans incrustées */}
+      {timeline.overlays.map((ov, i) => {
+        if (ov.type !== 'inset') return null;
+        const from = f(ov.start);
+        const duration = Math.max(1, f(ov.end) - from);
+        return (
+          <Sequence key={`inset-${i}`} from={from} durationInFrames={duration} premountFor={Math.round(fps / 2)}
+            name={`inset ${ov.clip.clip_id}`}>
+            <InsetWindow overlay={ov} durationInFrames={duration} />
           </Sequence>
         );
       })}
@@ -46,7 +69,7 @@ export const MainComposition: React.FC<RenderProps> = ({timeline}) => {
       {/* Musique synchronisée */}
       {timeline.audio ? <MusicTrack audio={timeline.audio} totalFrames={durationInFrames} /> : null}
 
-      {/* Calques d'effets : HUD → titres → flashs (au-dessus de tout) */}
+      {/* Calques d'effets : fenêtres → HUD → titres → sujet devant le titre → flashs (au-dessus de tout) */}
       {timeline.overlays.map((ov, i) => {
         if (ov.type !== 'camera_hud') return null;
         const from = f(ov.start);
@@ -64,6 +87,18 @@ export const MainComposition: React.FC<RenderProps> = ({timeline}) => {
         return (
           <Sequence key={`title-${i}`} from={from} durationInFrames={duration} name={`title: ${ov.text}`}>
             <KineticTitle overlay={ov} durationInFrames={duration} />
+          </Sequence>
+        );
+      })}
+      {/* Titre derrière la personne : la personne détourée repasse au-dessus des titres */}
+      {timeline.scenes.map((scene, i) => {
+        if (scene.type !== 'single' || !scene.subject_front || !scene.subject_matte) return null;
+        const from = f(scene.start);
+        const duration = f(scene.end) - from;
+        if (duration <= 0) return null;
+        return (
+          <Sequence key={`front-${i}`} from={from} durationInFrames={duration} name={`sujet devant #${i}`}>
+            <SubjectFront scene={scene} durationInFrames={duration} whipOut={whipOut(i)} />
           </Sequence>
         );
       })}

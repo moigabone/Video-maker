@@ -24,12 +24,14 @@ from .schemas import (
     AudioTrackRef,
     CameraHudOverlay,
     ClipRef,
+    InsetOverlay,
     KineticTitle,
     MediaCatalog,
     NineGridScene,
     SfxOverlay,
     ShutterFlash,
     SingleScene,
+    CloneLayer,
     StyleProfile,
     Timeline,
     TimelineDraft,
@@ -84,15 +86,30 @@ STRUCTURE RULES
      values (aperture like "F 2.8", iso like "ISO 800", shutter like "1/1000").
    - shutter_flashes: 2-4 frames, on strong beats / downbeats at hard cuts and section changes; at most
      one every ~2 s. White by default, black for darker moods, "warm" for an orange light-leak burn
-     (cinematic / travel / film looks), "red" for a red wash on the very strongest hits (hook exit, drop).
+     (cinematic / travel / film looks), "red" for a red wash on the very strongest hits (hook exit, drop),
+     "negative" (frames 2) for a one-frame inverted image on a hard hit — at most 1-2 per edit.
    - titles: very short (<= 5 words), in the brief's language, readable (>= 1.2 s), never overlapping each
      other; use subtitle "" when none. position "split" puts a two-word title on the far left and far right
      of the frame (word by word reveal) over the hook shot — the travel-vlog signature. color: "#FFFFFF" by
-     default, "#E50914" (red) for one giant place-name word when the style asks for it.
+     default, "#E50914" (red) for one giant place-name word when the style asks for it. style "giant" = one
+     word filling the frame width (position "center"), the natural partner of subject_front.
    - sound_effects: optional, only sounds listed under SOUND EFFECTS (exact names). `at` = where the sound's
      impact lands (a cut or a strong hit): a riser's impact is its END, so at = the cut it leads into. Sparse:
      2-6 per edit, never two within 0.3 s, volume 0.5-0.9. Empty list when the bank is empty.
-7. duration_sec: honour the target duration given in the request (it must also fit in the music after
+   - insets: a window of ANOTHER shot pops over the image (x, y = centre 0-1, width 0.3-0.5), 0.4-1.2 s,
+     start/end on beats; 0-2 per edit, never over a nine_grid, never the same clip as the scene below.
+8. Scene effects (single scenes only; false / [] otherwise — use them sparingly, each one must serve a hit):
+   - whip_in: whip pan (horizontal motion blur) INTO this scene from the previous one — a travel transition
+     between two places, 1-3 per edit, never on the first scene, never right after a flash.
+   - subject_front: the title shown over this scene goes BEHIND the person (cut-out subject in front of the
+     text). Only when a person/statue/building clearly stands out in the middle of the frame and a title is on
+     screen during the scene. Ideal with a giant red place-name title.
+   - silhouette: the person is filled with solid white for the first 3 frames of the scene (on a strong cut).
+     Only shots with a clearly visible person. At most 1-2 per edit.
+   - clones: ONLY on a static tripod shot (motion "static") where a person moves across the frame: each clone
+     takes the person from another moment of the SAME rush (in_sec) and adds it to the image from `at` (s,
+     relative to the scene, on a beat). 1-3 clones, typically appearing one per beat.
+9. duration_sec: honour the target duration given in the request (it must also fit in the music after
    audio_start_offset).
 Write intent / editing_notes briefly, in the brief's language."""
 
@@ -233,7 +250,8 @@ def heuristic_draft(
             else [DraftClip(clip_id=v.clip_id, in_sec=in_sec, speed=1.0)]
         section = audio.section_at(cuts[k]).label if audio and audio.sections else "climax"
         scenes.append(DraftScene(type="nine_grid" if is_grid else "single", start=cuts[k], end=cuts[k + 1], clips=clips,
-                                 zoom_punch=k == 0, grid_reveal="beats" if is_grid else "all", section=section, intent="auto"))
+                                 zoom_punch=k == 0, grid_reveal="beats" if is_grid else "all", section=section, intent="auto",
+                                 whip_in=False, subject_front=False, silhouette=False, clones=[]))
     return TimelineDraft(
         title=title,
         duration_sec=duration,
@@ -245,6 +263,7 @@ def heuristic_draft(
                            position="split" if split_title else "center", animation="spring_up",
                            style="bold" if split_title else "minimal", color="#FFFFFF")],
         sound_effects=[],
+        insets=[],
         editing_notes="Brouillon heuristique hors-ligne (sans LLM)" + (f", style {style.name}." if style else "."),
     )
 
@@ -380,6 +399,7 @@ def _styled_draft(
             zoom_punch=burst and (i - hook_idx) % 3 == 1, grid_reveal="all",
             section=audio.section_at(a).label if audio.sections else "climax",
             intent="accroche" if i == 0 else ("plan de fin" if last else ("intro" if i < hook_idx else "rafale")),
+            whip_in=False, subject_front=False, silhouette=False, clones=[],
         ))
 
     # Flashs chauds : entrée de la rythmique, puis 1-2 coupes sur temps forts, espacés d'au moins 3 s.
@@ -402,6 +422,7 @@ def _styled_draft(
                            position="split" if len(words) == 2 else "center", animation="spring_up", style="bold",
                            color="#FFFFFF")],
         sound_effects=[],
+        insets=[],
         editing_notes=f"Brouillon hors-ligne style {style.name} : {len(scenes)} plans calés sur les accents"
                       + (f", entrée de la rythmique à {key:.2f}s." if key is not None else "."),
     )
@@ -424,7 +445,18 @@ def draft_to_timeline(draft: TimelineDraft, catalog: MediaCatalog, audio: AudioA
         if s.type == "nine_grid":
             scenes.append(NineGridScene(start=max(0.0, start), end=end, cells=refs[:9], reveal=s.grid_reveal, section=s.section, note=s.intent))
         else:
-            scenes.append(SingleScene(start=max(0.0, start), end=end, clip=refs[0], zoom_punch=s.zoom_punch, section=s.section, note=s.intent))
+            dur = end - start
+            clones = []
+            for c in s.clones:
+                at = max(0.0, float(c.at))
+                if at < dur:
+                    in_sec = max(0.0, float(c.in_sec))
+                    clones.append(CloneLayer(at=at, clip=ClipRef(clip_id=refs[0].clip_id, in_sec=in_sec,
+                                                                 out_sec=in_sec + max(0.05, (dur - at) * refs[0].speed),
+                                                                 speed=refs[0].speed)))
+            scenes.append(SingleScene(start=max(0.0, start), end=end, clip=refs[0], zoom_punch=s.zoom_punch, section=s.section,
+                                      note=s.intent, whip_in=bool(s.whip_in) and bool(scenes), subject_front=s.subject_front,
+                                      silhouettes=[0.0] if s.silhouette else [], clones=clones))
     overlays: list = []
     for h in draft.camera_hud:
         if h.end > h.start:
@@ -439,6 +471,14 @@ def draft_to_timeline(draft: TimelineDraft, catalog: MediaCatalog, audio: AudioA
     for x in draft.sound_effects:
         if x.sound.strip():
             overlays.append(SfxOverlay(at=max(0.0, x.at), sound=x.sound.strip(), volume=min(1.5, max(0.0, x.volume))))
+    for w in draft.insets:
+        if w.end > w.start and w.clip_id.strip():
+            in_sec = max(0.0, float(w.in_sec))
+            overlays.append(InsetOverlay(
+                start=max(0.0, w.start), end=w.end,
+                clip=ClipRef(clip_id=w.clip_id.strip(), in_sec=in_sec, out_sec=in_sec + max(0.05, w.end - w.start), speed=1.0),
+                x=min(1.0, max(0.0, w.x)), y=min(1.0, max(0.0, w.y)), width=min(0.9, max(0.15, w.width)),
+            ))
     audio_ref = None
     if audio:
         asset = catalog.audio_asset(audio_id=audio.audio_id, path=audio.source)
@@ -690,6 +730,23 @@ def validate_timeline(
             # bascules / clics : quantifiés à la frame, bornés à la scène, dédoublonnés
             upd["switches"] = sorted({_q(t, fps) for t in scene.switches if 0 < t < dur}) if scene.alt is not None else []
             upd["clicks"] = sorted({_q(t, fps) for t in scene.clicks if 0 <= t < dur})
+            # effets : filé jamais sur la 1re scène ; silhouettes (3 images) dans la scène ; clones sur le même cadre
+            if scene.whip_in and k == 0:
+                report.add("whip_dropped", f"{where}: filé impossible sur la première scène")
+            upd["whip_in"] = scene.whip_in and k > 0
+            upd["silhouettes"] = sorted({_q(t, fps) for t in scene.silhouettes if 0 <= t <= dur - 3 * frame + 1e-6})
+            clones = []
+            for n, c in enumerate(scene.clones):
+                at = _q(min(max(0.0, c.at), dur), fps)
+                if dur - at < max(min_scene, 4 * frame):
+                    report.add("clone_dropped", f"{where}.clone[{n}]: apparition à {c.at:.3f}s trop près de la fin de scène")
+                    continue
+                if c.clip.clip_id != clip.clip_id:
+                    report.add("clone_other_clip", f"{where}.clone[{n}]: clone pris dans {c.clip.clip_id} ≠ plan {clip.clip_id} "
+                               "(le détourage par différence suppose le même cadre fixe)")
+                ref = _fix_clip_ref(c.clip, dur - at, fps, catalog, valid_ids, picker, report, f"{where}.clone[{n}]")
+                clones.append(CloneLayer(clip=ref, at=at))
+            upd["clones"] = clones
             new_scenes.append(scene.model_copy(update=upd))
         else:
             cells = list(scene.cells)
@@ -767,7 +824,10 @@ def validate_timeline(
                 continue
         if abs(start - ov.start) > 1e-3 or abs(end - ov.end) > 1e-3:
             report.add("overlay_clamped", f"{ov.type} [{ov.start:.3f}-{ov.end:.3f}] → [{start:.3f}-{end:.3f}]")
-        overlays.append(ov.model_copy(update={"start": start, "end": end}))
+        upd = {"start": start, "end": end}
+        if isinstance(ov, InsetOverlay):
+            upd["clip"] = _fix_clip_ref(ov.clip, end - start, fps, catalog, valid_ids, picker, report, f"inset[{start:.2f}]")
+        overlays.append(ov.model_copy(update=upd))
     overlays.sort(key=lambda o: o.at if isinstance(o, (ShutterFlash, SfxOverlay)) else o.start)
     tl.overlays = overlays
 
@@ -793,14 +853,13 @@ def assert_timeline_invariants(tl: Timeline, catalog: MediaCatalog) -> None:
     for k, s in enumerate(tl.scenes):
         if s.end - s.start <= 0:
             raise TimelineValidationError(f"scene[{k}] de durée nulle")
-        for ref in s.clip_refs():
-            asset = catalog.video(ref.clip_id)
-            if asset is None or not Path(asset.path).is_file():
-                raise TimelineValidationError(f"scene[{k}]: rush manquant {ref.clip_id}")
-            if not (0 <= ref.in_sec < ref.out_sec <= asset.duration + eps):
-                raise TimelineValidationError(f"scene[{k}]: plage {ref.in_sec}-{ref.out_sec} hors [0, {asset.duration}]")
-            if abs((ref.out_sec - ref.in_sec) - (s.end - s.start) * ref.speed) > 1e-3:
-                raise TimelineValidationError(f"scene[{k}]: out-in != durée*speed")
+        spans = [(r, s.end - s.start) for r in (s.full_length_refs() if isinstance(s, SingleScene) else s.clip_refs())]
+        if isinstance(s, SingleScene):
+            spans += [(c.clip, s.end - s.start - c.at) for c in s.clones]
+            if s.whip_in and k == 0:
+                raise TimelineValidationError("filé sur la première scène")
+        for ref, span in spans:
+            _check_ref(ref, span, catalog, f"scene[{k}]")
         if isinstance(s, NineGridScene) and len(s.cells) != 9:
             raise TimelineValidationError(f"scene[{k}]: une grille doit avoir 9 cases")
     for ov in tl.overlays:
@@ -809,6 +868,19 @@ def assert_timeline_invariants(tl: Timeline, catalog: MediaCatalog) -> None:
                 raise TimelineValidationError(f"{ov.type} hors montage : {ov.at}")
         elif not (0 <= ov.start < ov.end <= tl.duration_sec + eps):
             raise TimelineValidationError(f"overlay hors montage : {ov}")
+        if isinstance(ov, InsetOverlay):
+            _check_ref(ov.clip, ov.end - ov.start, catalog, f"inset[{ov.start}]")
+
+
+def _check_ref(ref: ClipRef, span: float, catalog: MediaCatalog, where: str) -> None:
+    eps = 1e-6
+    asset = catalog.video(ref.clip_id)
+    if asset is None or not Path(asset.path).is_file():
+        raise TimelineValidationError(f"{where}: rush manquant {ref.clip_id}")
+    if not (0 <= ref.in_sec < ref.out_sec <= asset.duration + eps):
+        raise TimelineValidationError(f"{where}: plage {ref.in_sec}-{ref.out_sec} hors [0, {asset.duration}]")
+    if abs((ref.out_sec - ref.in_sec) - span * ref.speed) > 1e-3:
+        raise TimelineValidationError(f"{where}: out-in != durée*speed")
 
 
 # =============================================================================================

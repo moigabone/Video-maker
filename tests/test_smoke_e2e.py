@@ -21,6 +21,9 @@ from src.ffmpeg_utils import probe_video
 from src.render import find_browser, prepare_render, run_remotion_render, verify_video
 from src.schemas import (
     AudioAnalysis,
+    ClipRef,
+    CloneLayer,
+    InsetOverlay,
     MediaCatalog,
     NineGridScene,
     SfxOverlay,
@@ -182,22 +185,26 @@ def test_director_with_mocked_claude(ws: Workspace, fake_claude, tmp_path: Path)
         prompt = body["messages"][0]["content"][0]["text"]
         assert "## BRIEF" in prompt and "strong_beats" in prompt and ids[0] in prompt
         clip = lambda i, t=0.0: {"clip_id": ids[i % 4], "in_sec": t, "speed": 1.0}  # noqa: E731
-        scene = lambda typ, s, e, clips, sec: {"type": typ, "start": s, "end": e, "clips": clips, "zoom_punch": s == 0,  # noqa: E731
-                                               "grid_reveal": "beats" if typ == "nine_grid" else "all", "section": sec, "intent": "test"}
+        def scene(typ, s, e, clips, sec, **fx):
+            return {"type": typ, "start": s, "end": e, "clips": clips, "zoom_punch": s == 0,
+                    "grid_reveal": "beats" if typ == "nine_grid" else "all", "section": sec, "intent": "test",
+                    "whip_in": False, "subject_front": False, "silhouette": False, "clones": [], **fx}
         return json.dumps({
             "title": "Mock", "duration_sec": 6.0, "audio_start_offset": 0.0,
             "scenes": [
-                scene("single", 0.0, 1.55, [clip(0, 0.3)], "intro"),       # 1.55 → snap 1.533 (strong beat)
-                scene("single", 1.55, 3.06, [clip(1, 0.5)], "buildup"),     # 3.06 → snap 3.019
+                scene("single", 0.0, 1.55, [clip(0, 0.3)], "intro", whip_in=True),       # 1.55 → snap 1.533 ; filé impossible
+                scene("single", 1.55, 3.06, [clip(1, 0.5)], "buildup", whip_in=True,     # 3.06 → snap 3.019
+                      subject_front=True, silhouette=True, clones=[{"in_sec": 2.0, "at": 0.5}, {"in_sec": 1.0, "at": 1.45}]),
                 scene("nine_grid", 3.06, 5.0, [clip(i) for i in range(9)], "climax"),
                 scene("single", 5.0, 6.0, [clip(3, 1.0)], "outro"),
             ],
             "camera_hud": [{"start": 0.0, "end": 1.5, "aperture": "F 2.8", "iso": "ISO 800", "shutter": "1/1000"}],
-            "shutter_flashes": [{"at": 0.0, "color": "white", "frames": 3}, {"at": 3.0, "color": "white", "frames": 9}],
+            "shutter_flashes": [{"at": 0.0, "color": "white", "frames": 3}, {"at": 3.0, "color": "negative", "frames": 9}],
             "titles": [{"start": 0.1, "end": 1.4, "text": "MOCK", "subtitle": "", "position": "center",
                         "animation": "spring_up", "style": "minimal", "color": "#E50914"}],
             "sound_effects": [{"at": 1.52, "sound": "shutter_synth", "volume": 0.8},
                               {"at": 2.0, "sound": "inexistant", "volume": 0.8}],
+            "insets": [{"start": 5.0, "end": 5.8, "clip_id": ids[2], "in_sec": 99.0, "x": 0.7, "y": 0.3, "width": 0.4}],
             "editing_notes": "test",
         })
 
@@ -223,6 +230,20 @@ def test_director_with_mocked_claude(ws: Workspace, fake_claude, tmp_path: Path)
     assert sfx[0].at == pytest.approx(tl.scenes[1].start, abs=HALF_FRAME) and sfx[0].duration and sfx[0].hit_sec >= 0
     assert "sfx_dropped" in {f.kind for f in report.fixes}
     assert "SOUND EFFECTS" in req["messages"][0]["content"][0]["text"]
+    # effets de scène : filé refusé sur la 1re scène, silhouette au début, clones sur le même rush, bornés à la scène
+    s0, s1 = tl.scenes[0], tl.scenes[1]
+    assert not s0.whip_in and s1.whip_in and s1.subject_front and s1.silhouettes == [0.0]
+    dur1 = s1.end - s1.start
+    assert len(s1.clones) == 1 and "clone_dropped" in {f.kind for f in report.fixes}  # 2e clone trop près de la fin
+    c = s1.clones[0]
+    assert c.clip.clip_id == s1.clip.clip_id and c.at == pytest.approx(0.5, abs=HALF_FRAME)
+    assert c.clip.out_sec - c.clip.in_sec == pytest.approx((dur1 - c.at) * c.clip.speed, abs=1e-3)
+    assert [f.color for f in tl.overlays if isinstance(f, ShutterFlash)] == ["white", "negative"]
+    insets = [o for o in tl.overlays if isinstance(o, InsetOverlay)]
+    assert len(insets) == 1 and insets[0].clip.clip_id == ids[2]
+    w = insets[0]
+    assert w.clip.out_sec - w.clip.in_sec == pytest.approx(w.end - w.start, abs=1e-3)
+    assert w.clip.out_sec <= catalog.video(ids[2]).duration  # in_sec 99 clampé
 
 
 def test_director_offline_heuristic(ws: Workspace, tmp_path: Path):
@@ -344,8 +365,31 @@ def test_cli_validate_command(ws: Workspace):
 def test_remotion_render_smoke(ws: Workspace):
     catalog, tl = _catalog(ws), load_model(ws.timeline, Timeline)
     tl.overlays.append(SfxOverlay(at=0.5, sound="shutter_synth", hit_sec=0.01, duration=0.12))  # bruitage versionné
+    # effets : filé + clone (+ silhouette et sujet devant le titre si le modèle de détourage est présent), fenêtre, négatif
+    from src.mattes import MODEL_FILE
+
+    k = 3  # plan simple après la mosaïque
+    sc = tl.scenes[k]
+    with_model = MODEL_FILE.is_file()
+    tl.scenes[k] = sc.model_copy(update={
+        "whip_in": True, "subject_front": with_model, "silhouettes": [0.0] if with_model else [],
+        "clones": [CloneLayer(at=0.3, clip=ClipRef(clip_id=sc.clip.clip_id, in_sec=0.0, out_sec=1.0, speed=1.0))],
+    })
+    other = next(v for v in catalog.videos if v.clip_id != sc.clip.clip_id)
+    tl.overlays.append(InsetOverlay(start=0.5, end=1.0, clip=ClipRef(clip_id=other.clip_id, in_sec=0.0, out_sec=0.5, speed=1.0),
+                                    x=0.7, y=0.3, width=0.4))
+    tl.overlays.append(ShutterFlash(at=sc.start + 0.4, frames=2, color="negative"))
+    tl, _ = validate_timeline(tl, catalog, _audio(ws))
     props_path = prepare_render(tl, catalog, ws, mode="final", conform=True)
     props = json.loads(props_path.read_text())
+    scene_k = props["timeline"]["scenes"][k]
+    clone = scene_k["clones"][0]
+    assert clone["matte"]["count"] == round(scene_k["end"] * FPS) - round(scene_k["start"] * FPS) - round(clone["at"] * FPS)
+    assert (ws.render_public / clone["matte"]["dir"] / "0000.png").exists()
+    if with_model:
+        assert (ws.render_public / scene_k["subject_matte"]["dir"] / "0000.png").exists()
+    inset = next(o for o in props["timeline"]["overlays"] if o["type"] == "inset")
+    assert (ws.render_public / inset["clip"]["src"]).exists()
     sfx_src = [o["src"] for o in props["timeline"]["overlays"] if o["type"] == "sfx"]
     assert sfx_src and all((ws.render_public / s).exists() for s in sfx_src)
     refs = [s["clip"] for s in props["timeline"]["scenes"] if s["type"] == "single"] + \
