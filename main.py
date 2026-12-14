@@ -124,7 +124,8 @@ def _print_report(timeline, report) -> None:
     console.print(table)
     if timeline.overlays:
         console.print("  overlays : " + ", ".join(
-            f"{o.type}@{o.at:.2f}" if o.type == "shutter_flash" else f"{o.type}[{o.start:.2f}-{o.end:.2f}]" for o in timeline.overlays))
+            f"{o.type}@{o.at:.2f}" if o.type in ("shutter_flash", "sfx") else f"{o.type}[{o.start:.2f}-{o.end:.2f}]"
+            for o in timeline.overlays))
     console.print(f"  validateur : {report.snapped_cuts} cut(s) snappé(s) (max {report.max_snap_delta_ms:.0f} ms), "
                   f"{report.unsnapped_cuts} non snappé(s), {len(report.fixes)} correction(s) → {ws().validation_report}")
 
@@ -380,6 +381,166 @@ def sfx_add_cmd(
     except (ValueError, OSError) as e:
         fail(str(e))
     log(f"[green]✓[/green] {s.name} ({s.kind}) : {s.duration:.2f}s, impact à {s.hit_sec:.2f}s → assets/sfx/{s.file}")
+
+
+# ------------------------------------------------------------------------------------- montage écrit par Claude Code (/monte)
+
+def _tokens(values: Optional[list[str]]) -> list[str]:
+    """Accepte `#12 0080` comme `#12,0080`."""
+    return [t for v in values or [] for t in v.replace(",", " ").split()]
+
+
+@app.command("sheets")
+def sheets_cmd(
+    src: Path = typer.Option(..., "--src", help="Dossier de rushs (récursif)"),
+    out: Path = typer.Option(..., "--out", "-o", help="Dossier des planches (pages + index.json)"),
+    lut: Optional[Path] = typer.Option(None, "--lut", help="LUT .cube appliquée aux vignettes (rushs D-Log)"),
+    per_page: int = typer.Option(24, "--per-page", help="Rushs par planche"),
+) -> None:
+    """Planches de tri d'un dossier entier de rushs : 3 vignettes par rush, numérotés #N (pour `pick`)."""
+    from src.montage_kit import rush_sheets
+
+    try:
+        pages = rush_sheets(src, out, lut=lut, per_page=per_page, log=log)
+    except (FileNotFoundError, RuntimeError, ValueError) as e:
+        fail(str(e))
+    for p in pages:
+        console.print(f"  {p}")
+
+
+@app.command("pick")
+def pick_cmd(
+    picks: list[str] = typer.Argument(..., help="#N (numéro sur les planches) ou morceau du nom de fichier (ex. 0080)"),
+    sheets: Path = typer.Option(..., "--sheets", help="Dossier des planches (index.json)"),
+    input: Path = typer.Option(..., "--input", "-i", help="Dossier d'entrée du montage (les rushs vont dans videos/)"),
+) -> None:
+    """Lie les rushs retenus dans <input>/videos (liens physiques : ni copie ni place en plus)."""
+    from src.montage_kit import pick_rushes
+
+    try:
+        pick_rushes(sheets, _tokens(picks), input, log=log)
+    except (FileNotFoundError, OSError, ValueError) as e:
+        fail(str(e))
+
+
+@app.command("match-audio")
+def match_audio_cmd(
+    example: Path = typer.Option(..., "--example", "-e", help="Montage d'exemple (vidéo) qui utilise la musique"),
+    track: Path = typer.Option(..., "--track", "-t", help="La musique d'origine (fichier audio ou vidéo)"),
+    min_speed: float = typer.Option(0.7, "--min", help="Vitesse minimale testée"),
+    max_speed: float = typer.Option(1.4, "--max", help="Vitesse maximale testée"),
+) -> None:
+    """Vitesse + départ de la musique dans l'exemple, et grille de coupes de l'exemple (= temps de la timeline)."""
+    from src.ffmpeg_utils import FFmpegError
+    from src.montage_kit import example_cut_grid, match_audio
+    from src.schemas import save_json
+
+    try:
+        m = match_audio(example, track, speed_range=(min_speed, max_speed), log=log)
+        cuts, origin = example_cut_grid(example, log=log)
+    except (FFmpegError, ValueError) as e:
+        fail(str(e))
+    sure = "[green]même morceau[/green]" if m.score >= 0.75 else "[yellow]correspondance faible : vérifier à l'oreille[/yellow]"
+    console.print(Panel(
+        f"vitesse [bold]x{m.speed:g}[/bold] · départ [bold]{m.offset:.3f}s[/bold] dans la musique à cette vitesse "
+        f"({m.source_offset:.3f}s dans l'original) · score {m.score:.3f} → {sure}\n\n"
+        f"1. music --track \"{track}\" --input <dossier d'entrée> --speed {m.speed:g}\n"
+        f"2. plan : \"audio\": {{\"offset\": {m.offset:.3f}}}\n\n"
+        f"Grille de coupes de l'exemple ({origin}) — mêmes temps sur la timeline :\n"
+        + ", ".join(f"{c:.2f}" for c in cuts),
+        title="Calage musical", border_style="cyan"))
+    save_json({"example": str(example), "track": str(track), "speed": m.speed, "offset": m.offset,
+               "source_offset": m.source_offset, "score": m.score, "example_cuts": cuts, "cuts_origin": origin},
+              ws().root / "music_match.json")
+
+
+@app.command("music")
+def music_cmd(
+    track: Path = typer.Option(..., "--track", "-t", help="Musique (audio, ou vidéo dont on garde le son)"),
+    input: Path = typer.Option(..., "--input", "-i", help="Dossier d'entrée du montage (la musique va dans audio/)"),
+    speed: float = typer.Option(1.0, "--speed", help="Vitesse (ex. 1.1625 trouvée par match-audio)"),
+) -> None:
+    """Place la musique, à la bonne vitesse, dans <input>/audio (une seule piste par montage)."""
+    from src.ffmpeg_utils import FFmpegError
+    from src.montage_kit import prepare_music
+
+    try:
+        prepare_music(track, input, speed=speed, log=log)
+    except (FFmpegError, ValueError) as e:
+        fail(str(e))
+
+
+@app.command("strips")
+def strips_cmd(
+    clips: Optional[list[str]] = typer.Argument(None, help="clip_id ou morceau du nom de fichier (défaut : tous les rushs)"),
+    out: Optional[Path] = typer.Option(None, "--out", "-o", help="Dossier des bandes (défaut : <workspace>/strips)"),
+) -> None:
+    """Bandes horodatées des rushs du catalogue (proxies, LUT comprise) pour choisir les instants d'entrée."""
+    from src.ffmpeg_utils import FFmpegError
+    from src.montage_kit import rush_strips
+
+    catalog, _ = _load_inputs()
+    try:
+        rush_strips(catalog, _tokens(clips), out or ws().root / "strips", log=log)
+    except (FFmpegError, ValueError) as e:
+        fail(str(e))
+
+
+@app.command("plan")
+def plan_cmd(
+    plan: Path = typer.Option(..., "--plan", "-p", help="Plan JSON compact (voir .claude/skills/monte/SKILL.md)"),
+) -> None:
+    """Plan compact → timeline.json validée (snaps, bornes, effets) + alerte si un rush sert deux fois."""
+    import json
+
+    from pydantic import ValidationError
+
+    from src.director import TimelineValidationError, validate_timeline
+    from src.montage_kit import plan_to_timeline, reused_rushes
+    from src.schemas import save_model
+
+    if not plan.exists():
+        fail(f"Plan introuvable : {plan}")
+    catalog, audio = _load_inputs()
+    try:
+        tl = plan_to_timeline(json.loads(plan.read_text(encoding="utf-8")), catalog)
+        tl, report = validate_timeline(tl, catalog, audio, log=log)
+    except (KeyError, ValueError, ValidationError, TimelineValidationError) as e:
+        fail(f"{type(e).__name__} : {e}")
+    save_model(tl, ws().timeline)
+    save_model(report, ws().validation_report)
+    _print_report(tl, report)
+    for f in report.fixes:
+        log(f"{f.kind} : {f.message}")
+    names = {v.clip_id: Path(v.rel_path).name for v in catalog.videos}
+    for i, s in enumerate(tl.scenes):
+        what = f"{names.get(s.clip.clip_id, s.clip.clip_id)} in {s.clip.in_sec:.2f} x{s.clip.speed:g}" if s.type == "single" else "9 cases"
+        console.print(f"  {i:>2} {s.start:6.3f}-{s.end:6.3f}  {what}  [dim]{s.note or ''}[/dim]")
+    for cid, where in reused_rushes(tl).items():
+        console.print(f"  [yellow]⚠ rush réutilisé : {names.get(cid, cid)} ({', '.join(where)})[/yellow]")
+    console.print(f"[green]✓[/green] timeline → {ws().timeline} ({tl.duration_sec:.2f}s, {len(tl.scenes)} plans)")
+
+
+@app.command("review")
+def review_cmd(
+    video: Path = typer.Option(..., "--video", "-v", help="Rendu à relire"),
+    out: Optional[Path] = typer.Option(None, "--out", "-o", help="Dossier des planches (défaut : <workspace>/review/<nom>)"),
+    fps: float = typer.Option(4.0, "--fps", help="Images par seconde de la vue d'ensemble"),
+) -> None:
+    """Planches de relecture d'un rendu : vue d'ensemble, un plan par case, chaque effet image par image."""
+    from src.ffmpeg_utils import FFmpegError
+    from src.montage_kit import review_sheets
+    from src.schemas import Timeline, load_model
+
+    if not video.exists():
+        fail(f"Vidéo introuvable : {video}")
+    tl = load_model(ws().timeline, Timeline) if ws().timeline.exists() else None
+    try:
+        made = review_sheets(video, out or ws().root / "review" / video.stem, tl, fps=fps, log=log)
+    except FFmpegError as e:
+        fail(str(e))
+    for p in made:
+        console.print(f"  {p}")
 
 
 if __name__ == "__main__":

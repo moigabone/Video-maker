@@ -43,6 +43,8 @@ src/style_learner.py    montages d'exemple → StyleProfile agrégé (coupes + c
                         effets : flashs et couleur, clignotements ; lectures Claude/manuelles + synthèse) → styles/
 src/sfx_bank.py         banque de bruitages : extraction (silences retirés, normalisé), point d'impact `hit_sec`, manifeste
 src/mattes.py           détourages PNG RGBA par frame (personne : U2Net ONNX ; clones : différence au fond médian × personne)
+src/montage_kit.py      outils du montage écrit par Claude Code (/monte) : planches de tri, sélection, calage musical,
+                        bandes horodatées, plan JSON → timeline, planches de relecture du rendu
 src/render.py           conform des originaux (+LUT) / proxies → render_public (hard links) + render_props.json → node
 renderer/               projet Remotion 4 (TS + React 19)
   src/Root.tsx            <Composition id="Main"> + calculateMetadata (format/fps/durée depuis les props)
@@ -140,6 +142,30 @@ tests/test_smoke_e2e.py fixtures ffmpeg → ingest → audio → validateur (moc
 - Effets des exemples **dans le moteur** depuis le 2026-12-14 : image négative, silhouette blanche, titre derrière la
   personne, clones, fenêtres incrustées, filés. **Pas encore** : main devant l'objectif (à filmer), texte qui change de
   couleur sur un temps.
+
+## Montage écrit par Claude Code (`/monte`, sans clé API)
+
+Méthode complète dans `.claude/skills/monte/SKILL.md` (tri, musique, plan, rendu, relecture, livraison, variation).
+Claude Code regarde les images et décide ; `src/montage_kit.py` fait le mécanique :
+
+```bash
+uv run python main.py sheets --src "<rushs>" --out workspace/x/sheets --lut luts/dlog_0907.cube  # planches #N (3 vignettes/rush) + index.json
+uv run python main.py pick --sheets workspace/x/sheets --input workspace/x_input "#12" 0080     # liens physiques → x_input/videos
+uv run python main.py -w workspace/x match-audio --example ex.mp4 --track musique.mp3           # vitesse + départ + grille de coupes de l'exemple
+uv run python main.py music --track musique.mp3 --input workspace/x_input --speed 1.1625        # x_input/audio/<nom>_x1.1625.wav
+uv run python main.py -w workspace/x strips [0080 0200 …]                                       # bandes horodatées (proxies, LUT comprise)
+uv run python main.py -w workspace/x plan --plan workspace/x/plan.json                          # plan compact → timeline validée
+uv run python main.py -w workspace/x review --video output/x_v1.mp4                             # overview / scenes / moments.jpg
+```
+
+- `match-audio` : balayage de vitesse (rééchantillonnage, comme les versions sped up / slowed) × corrélation des
+  chromas ; retrouve x1.1625 / départ 0,72 s sur l'exemple de la Corée. Départ = `audio.offset` du plan : un temps de
+  l'exemple = le même temps de la timeline. Grille : coupes de la banque de style si l'exemple y est (même SHA-256).
+- Plan JSON : scènes `end` (+ `start` facultatif), `clip` = clip_id ou morceau unique du nom de fichier, `in`, `speed`,
+  champs de `SingleScene` ; `alt`/`clones` sur le même rush par défaut ; overlays de la Timeline (`inset` : `clip` + `in`).
+  `plan` signale un rush utilisé deux fois (règle de l'utilisateur). Les plans restent dans `workspace/<nom>/plan.json`.
+- `styles/journal.md` (versionné) : une entrée par montage livré (accroche, drop, effets, retours) ; `/monte` le lit
+  pour varier d'un montage à l'autre tout en gardant le style.
 
 ## Détourages (`src/mattes.py`)
 
