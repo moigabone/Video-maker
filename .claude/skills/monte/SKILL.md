@@ -10,7 +10,10 @@ Demande : $ARGUMENTS
 
 Tout se lance à la racine du dépôt video-maker avec `PYTHONIOENCODING=utf-8 uv run python main.py …`.
 Un montage `<nom>` = un workspace `workspace/<nom>` (option globale `-w workspace/<nom>`, placée AVANT la commande)
-+ un dossier d'entrée `workspace/<nom>_input` (`videos/` + `audio/`). Tout ça est gitignoré.
++ un dossier d'entrée `workspace/<nom>_input` (`videos/` + `audio/`, liens physiques) + ses rendus dans
+`output/montages/<nom>/`. Tout ça est gitignoré. Les rushs de l'utilisateur sont rangés par voyage puis par jour
+(`<Voyage Année>/<AAAA-MM-JJ>_<Ville>_<Moment>/`, chemins dans la mémoire) : `sheets --src` sur le dossier du voyage
+(récursif) ou sur quelques jours ; sa bibliothèque de musiques et ses LUT sont dans ses « Ressources montage ».
 
 ## 0. Lire avant de commencer
 
@@ -117,8 +120,9 @@ Ne jamais repartir d'un ancien plan comme gabarit : repartir de la musique et de
 
 ## 5. Rendu et relecture (avant de livrer, toujours)
 
-1. `-w workspace/<nom> render --quality high --output output/<nom>_v1.mp4` en arrière-plan (≈ 8 min pour 15 s en 4K).
-2. `-w workspace/<nom> review --video output/<nom>_v1.mp4` → dans `workspace/<nom>/review/<nom>_v1/` :
+1. `-w workspace/<nom> render --quality high --output output/montages/<nom>/<nom>_v1.mp4` en arrière-plan
+   (≈ 2 min 40 pour 15 s de rushs 4K au premier rendu, ≈ 45 s ensuite : conform et détourages en cache).
+2. `-w workspace/<nom> review --video output/montages/<nom>/<nom>_v1.mp4` → dans `workspace/<nom>/review/<nom>_v1/` :
    `overview.jpg` (4 images/s), `scenes.jpg` (un plan par case), `moments.jpg` (chaque effet image par image).
    Les regarder toutes.
 3. Vérifier :
@@ -135,6 +139,8 @@ Ne jamais repartir d'un ancien plan comme gabarit : repartir de la musique et de
 - Légende au format de ses posts : `<Titre> <drapeau> #colorgrading #cinematography #travel #osmopocket4 #<pays>`,
   lieu = la ville principale.
 - Ajouter une entrée en haut de `styles/journal.md` (date, musique, format/durée, accroche, drop, effets, fin, retours).
+- Quand il dit avoir publié une version : la copier (copie, pas lien) dans son dossier des montages finaux sous
+  `AAAA-MM_<Pays>_<Titre>.mp4` (son format ; chemin dans la mémoire).
 - Aucun commit sans accord explicite.
 
 ## Retouches

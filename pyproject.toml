@@ -1,8 +1,8 @@
 [project]
 name = "ai-video-editor"
 version = "0.1.0"
-description = "Pipeline de montage vidéo automatique piloté par IA (analyse rushs + beat sync + timeline LLM + rendu Remotion)"
-readme = "CLAUDE.md"
+description = "Atelier vidéo piloté par IA : monteur de voyages calé sur la musique, clipping vertical, vidéos d'ambiance (rendu Remotion)"
+readme = "README.md"
 requires-python = ">=3.11,<3.15"
 dependencies = [
     "anthropic>=0.70",

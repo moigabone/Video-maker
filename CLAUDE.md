@@ -4,6 +4,16 @@
 (librosa : BPM, beats, onsets, sections d'énergie) → génération de `timeline.json` par LLM (Claude,
 Structured Outputs) → **validateur déterministe** → rendu motion graphics Remotion (React/TS) en MP4.
 
+## Sous-projets du dépôt
+
+Trois chaînes partagent `src/ffmpeg_utils.py`, le projet Remotion `renderer/` (une composition chacune) et les polices.
+
+| Sous-projet | Lancement | Code | Sorties | Doc |
+|---|---|---|---|---|
+| **Monteur** : montages de voyage `cinematic-travel` | `main.py`, `/monte` | `src/*.py`, composition `Main` | `output/montages/<nom>/` | ce fichier |
+| **Clipping** : vidéo longue → clips 9:16 (NBA France) | `clip.py` | `src/clipper/`, `campagnes/`, composition `Clip` | `output/clips/` | `src/clipper/CLAUDE.md` |
+| **Dark fantasy** : compte TikTok d'ambiance VHS | `npx remotion render` | `renderer/src/darkfantasy/`, composition `DarkFantasy` | `output/dark-fantasy/` | section « Dark fantasy » |
+
 ## Commandes
 
 ```bash
@@ -25,7 +35,22 @@ uv run pytest -v                                     # smoke test e2e (sans clé
 (cd renderer && npx tsc --noEmit)                    # typecheck du renderer
 ```
 
-Option globale : `--workspace DIR` (défaut `./workspace`). `--offline` = brouillon heuristique sans API.
+Option globale : `--workspace DIR` (défaut `./workspace`) : **un workspace par montage**, toujours
+`-w workspace/<nom>` (placé avant la commande) avec ses entrées dans `workspace/<nom>_input/{videos,audio}`.
+`--offline` = brouillon heuristique sans API.
+
+## Rangement (dans le dépôt et sur le PC)
+
+- `workspace/<nom>/` (catalogue, proxies, conform, détourages, plan, relectures) + `workspace/<nom>_input/` (liens
+  physiques vers les rushs et la musique : aucune copie) ; `workspace/clips/` = clipping. Tout est gitignoré et
+  régénérable, sauf `plan.json` (à garder). Montages actuels : `coree` (Corée « KOREA », publié), `seoul` (essais v1–v7).
+- `output/montages/<nom>/<nom>_vN.mp4` (on garde toutes les versions), `output/clips/` (clipping), `output/dark-fantasy/`.
+- `input/` ne sert plus qu'au clipping (`input/nba/`) et au mode `run --input ./input` ; pour un montage, `pick`
+  remplit `workspace/<nom>_input`.
+- Rushs de l'utilisateur hors du dépôt, rangés `<Voyage Année>/<AAAA-MM-JJ>_<Ville>[_<Moment>]/` (date locale).
+  Le nom `DJI_AAAAMMJJhhmmss_…` est à l'heure de l'horloge de la caméra (fuseau dans la mémoire), le `creation_time`
+  ffprobe en UTC → recalculer l'heure locale pour ranger un voyage dans un autre fuseau.
+- Machine sans GPU NVIDIA (Intel Iris Xe, i5-1334U, 12 threads, 32 Go) : tout le calcul est sur CPU.
 
 ## Architecture
 
@@ -45,9 +70,13 @@ src/sfx_bank.py         banque de bruitages : extraction (silences retirés, nor
 src/mattes.py           détourages PNG RGBA par frame (personne : U2Net ONNX ; clones : différence au fond médian × personne)
 src/montage_kit.py      outils du montage écrit par Claude Code (/monte) : planches de tri, sélection, calage musical,
                         bandes horodatées, plan JSON → timeline, planches de relecture du rendu
-src/render.py           conform des originaux (+LUT) / proxies → render_public (hard links) + render_props.json → node
+src/render.py           conform des originaux (réduits pile à la taille du cadre, lanczos, +LUT) / proxies
+                        → render_public (hard links) + render_props.json → node
+src/clipper/            sous-projet clipping (voir src/clipper/CLAUDE.md) ; clip.py = sa CLI
 renderer/               projet Remotion 4 (TS + React 19)
-  src/Root.tsx            <Composition id="Main"> + calculateMetadata (format/fps/durée depuis les props)
+  src/Root.tsx            compositions Main (monteur), Clip (clipping), DarkFantasy + calculateMetadata
+  src/clip/ src/darkfantasy/  compositions des deux autres sous-projets
+  public/fonts/           Montserrat (Clip) et Grenze Gotisch (DarkFantasy), SIL OFL 1.1 (licences à côté), versionnées
   src/MainComposition.tsx scènes + <Audio> (audio_start_offset) + calques d'overlays
   src/components/         SingleClip (+ filés, clones, silhouette, SubjectFront), NineGridScene, CameraHudOverlay,
                           ShutterFlash, KineticTitle, InsetWindow
@@ -56,7 +85,7 @@ styles/                 styles appris versionnés (cinematic-travel : style uniq
 tests/test_smoke_e2e.py fixtures ffmpeg → ingest → audio → validateur (mock) → rendu Remotion → ffprobe → learn-style
 ```
 
-## Fichiers du workspace (`workspace/`, gitignoré)
+## Fichiers d'un workspace (`workspace/<nom>/`, gitignoré)
 
 | Fichier | Produit par | Contenu |
 |---|---|---|
@@ -68,6 +97,8 @@ tests/test_smoke_e2e.py fixtures ffmpeg → ingest → audio → validateur (moc
 | `proxies/` `contact_sheets/` `conform/` | analyze / render | médias dérivés |
 | `mattes/` | render | détourages en cache (une séquence PNG par plan/moment, clé = média + plage + taille) |
 | `render_public/` `render_props.json` | render/preview | dossier public Remotion (hard links : le serveur Remotion refuse les symlinks) + props |
+| `plan.json` `music_match.json` | Claude Code / match-audio | plan compact du montage écrit par Claude Code (`/monte`), calage de la musique |
+| `sheets/` `strips/` `review/` | sheets / strips / review | planches de tri, bandes horodatées, planches de relecture du rendu |
 
 ## Schémas clés (src/schemas.py)
 
@@ -117,10 +148,14 @@ tests/test_smoke_e2e.py fixtures ffmpeg → ingest → audio → validateur (moc
 - Les binaires externes passent par `src/ffmpeg_utils.py` (jamais de `shell=True`).
 - Modèles par défaut : `claude-opus-5-5` (surchargeables via `VISION_MODEL` / `DIRECTOR_MODEL`) ; les appels
   utilisent `output_config.format` (JSON schema via `anthropic.transform_schema`) + fallbacks serveur (`fallbacks="default"`).
-- Le rendu final utilise les **originaux** (conform des segments utilisés, LUT appliquée à ce moment) ; la preview utilise les **proxies**.
+- Le rendu final utilise les **originaux** (conform des segments utilisés, réduits pile à la taille du cadre, LUT appliquée à
+  ce moment : rendu 2,4× plus rapide et plus net qu'en laissant Remotion réduire la 4K) ; la preview utilise les **proxies**.
 - Remotion : toutes les dépendances `@remotion/*` à la même version exacte. Navigateur : `REMOTION_BROWSER_EXECUTABLE`
   sinon auto-détection (`/opt/pw-browsers`) sinon téléchargement Remotion.
 - Messages CLI en français ; code et identifiants en anglais.
+- Aucune clé dans le code ni dans un commit ; **aucun commit sans accord explicite** de l'utilisateur ; jamais de
+  publication automatique sur les réseaux (il publie lui-même). Dépôt GitHub **public** : rien de personnel dans les
+  fichiers versionnés (chemins du PC, noms de proches : dans la mémoire de Claude Code, pas ici).
 
 ## Styles (montages d'exemple)
 
@@ -155,7 +190,7 @@ uv run python main.py -w workspace/x match-audio --example ex.mp4 --track musiqu
 uv run python main.py music --track musique.mp3 --input workspace/x_input --speed 1.1625        # x_input/audio/<nom>_x1.1625.wav
 uv run python main.py -w workspace/x strips [0080 0200 …]                                       # bandes horodatées (proxies, LUT comprise)
 uv run python main.py -w workspace/x plan --plan workspace/x/plan.json                          # plan compact → timeline validée
-uv run python main.py -w workspace/x review --video output/x_v1.mp4                             # overview / scenes / moments.jpg
+uv run python main.py -w workspace/x review --video output/montages/x/x_v1.mp4                  # overview / scenes / moments.jpg
 ```
 
 - `match-audio` : balayage de vitesse (rééchantillonnage, comme les versions sped up / slowed) × corrélation des
@@ -192,79 +227,24 @@ uv run python main.py -w workspace/x review --video output/x_v1.mp4             
 - `hit_sec` : fin d'un riser (pic d'énergie), sinon attaque (50 % du pic). Un riser posé sur une coupe démarre donc avant.
 - Le directeur LLM reçoit la liste (« SOUND EFFECTS ») et remplit `TimelineDraft.sound_effects` ; titre : `DraftTitle.color`.
 
-## Clipping (vidéo longue → clips verticaux, en cours de construction)
+## Clipping (`clip.py`, `src/clipper/`, `campagnes/`)
 
-Objectif : découper les meilleurs moments d'une vidéo longue (stream, podcast) en clips 9:16 sous-titrés pour des
-campagnes de clipping (Content Rewards, payées au CPM). Module séparé `src/clipper/` + commande `clip.py` :
-**ne jamais modifier le comportement du monteur (`main.py`) pour le clipping**.
+Documentation complète dans **`src/clipper/CLAUDE.md`** : la lire avant tout travail de clipping (déroulé sans clé
+API, règles de la campagne NBA France, format boucle, sous-titres, planning). Ne jamais modifier le comportement du
+monteur (`main.py`) pour le clipping.
 
-**Sans clé API** (choix de l'utilisateur) : le choix des moments est fait par Claude Code dans la conversation, pas
-par un appel API. Déroulé :
-1. `uv run python clip.py prepare video.mp4 --campagne campagnes/x.yaml` → `workspace/clips/<slug>/` :
-   `transcript.json` (faster-whisper, horodatage au mot, mis en cache), `transcript.txt` (lignes compactes
-   `[début–fin] phrase` à lire par Claude Code), `signals.json` (pics de volume, changements de plan).
-2. Claude Code lit `transcript.txt` + `signals.json` + la campagne et écrit `moments.json` (`MomentList`,
-   `src/clipper/schemas.py`) : 5–10 moments, début/fin sur des phrases complètes, durée dans les bornes de la
-   campagne, score, type, raison, accroche, légende, hashtags (+ mentions obligatoires de la campagne).
-   Vérifier ensuite : `uv run python clip.py check <slug>` (durée finale avec ralenti, mots interdits, accroche).
-   Sport (`content_type: sport`) : lire `prepare.txt` (pics sonores triés + contexte), regarder `storyboard/`
-   puis des bandes d'images serrées autour des pics avant de choisir ; la transcription Whisper `small` écorche
-   les noms → écrire des `subtitles` relus/corrigés par moment, ne jamais inventer un nom non confirmé
-   (incrustation à l'écran, maillot, commentaire) : sinon le mettre dans `to_verify`. Temps en secondes
-   source : recontrôler les conversions mm:ss → s avec le tableau de `check`.
-   Règles de montage apprises (campagne NBA France, valables par défaut) : l'action la plus forte dans les
-   **3 premières secondes** (`check` avertit sinon), pas d'intro ni de remplissage, légende terminée par une
-   **question** (engagement ≥ 0,2 %), aucun nom non confirmé, pas de ralenti par défaut (`"replay": true` par
-   clip), recadrage `track` par défaut. L'utilisateur ne vérifie pas lui-même : `to_verify` reste vide, Claude
-   Code tranche (en cas de doute sur un nom, ne pas le citer). Objectif : publier un maximum de clips.
-   Lot : `clip.py prepare input/nba/*.mp4 --campagne …` (transcription et signaux en cache, vidéo en erreur sautée).
-   **Format boucle** (`loop:` dans le YAML, NBA France depuis le 2026-12-10, durée finale 15–25 s rembobinage
-   compris) : `action_start` = point de bouclage. Ordre à l'écran : [action_start → end] · rembobinage accéléré
-   inversé (0,7 s, sans son) + bruit d'aspiration synthétisé (`sfx/aspiration.wav`, numpy, ni musique ni droits) ·
-   texte « ⏪ Comment ça s'est passé… » · [start → action_start] ; la dernière image rejoint la première quand la
-   plateforme relance. CTA juste avant le rembobinage. Choisir `start` **après le dernier changement de plan** qui
-   précède (`signals.json` → `cuts`), sinon la fin de l'action précédente apparaît après le ⏪ ; viser ≥ 3 s avant
-   l'action et ≥ 4 s après (`check` avertit). Moment impossible à porter à 15 s proprement → `"status": "rejected"`.
-   La détection de plans de `signals.json`/ffmpeg n'est PAS fiable (panoramiques pris pour des coupes, vraies coupes
-   ratées) : choisir le début en regardant une bande d'images (2/s) avant l'action ; ralenti/gros plan sans tableau
-   de score = pas du direct. Fin = le PREMIER endroit propre après 15 s (avant un changement de plan, fin de phrase ou
-   pause), jamais plus loin : sinon le clip déborde sur l'action suivante. Si le plan en direct commence < 1,5 s
-   avant l'action, avancer `action_start` (point de bouclage) juste avant le geste décisif.
-   Sous-titres : `align.py` cale chaque mot relu sur l'horodatage Whisper (alignement global tolérant aux fautes),
-   groupes bornés au morceau de vidéo (jamais sur le rembobinage). Tests : `tests/test_clipper_loop.py`.
-   Le segment Whisper peut commencer bien avant ses mots (« Il » à 265,7 s, le reste à 273 s) : une ligne relue
-   bornée sur ce segment défile sur un silence. `check` avertit « sous-titre sans paroles dessous » (< 30 % des mots
-   entendus dans la fenêtre) → retirer la ligne ou la recaler sur les vrais mots.
-3. `uv run python clip.py export <slug> [--only 1,3] [--mode track|blur|both] [--quality draft|medium|high]` →
-   `output/clips/<slug>/NN_titre.mp4` (1080x1920, ffmpeg `reframe.py` puis composition Remotion « Clip »,
-   `renderer/src/clip/`, police Montserrat dans `renderer/public/fonts`) + `NN_titre.txt` (légende par plateforme).
-4. `uv run python clip.py planning [--debut AAAA-MM-JJ] [--par-jour 5]` → `output/planning.html` (page locale :
-   checklist de mise en place des comptes + calendrier, meilleur clip de chaque match d'abord en alternant les matchs,
-   boutons « copier la légende » par plateforme, cases « posté » en localStorage). Aucune publication automatique.
-   Code : `src/clipper/planning.py`. À relancer après chaque nouvel export (les cases cochées sont conservées : clé = slug + n° de clip).
-   Ordre : d'abord les matchs de `priority_matches` (YAML de campagne, « NEW HIGHLIGHTS (PRIORITY) » du Notion), puis les autres.
-   Produit aussi la version téléphone : `output/planning_mobile.html` (gabarit `src/clipper/templates/planning_mobile.html`,
-   publiée en page Claude « Planning NBA France », slug 9a50009c-0bea-4db3-80b7-7b252db8ea77, cases en db par utilisateur)
-   et un **dossier par jour** dans `output/clips/` (`01 - jeudi 10 décembre/1 - 12h30 - titre.mp4` : liens physiques
-   des clips dans l'ordre de publication + `légendes.txt` avec les textes à copier ; recréés à chaque `planning`, seuls
-   les dossiers au format « NN - jour J mois » sont supprimés, jamais ceux des matchs).
-5. Interface de validation locale (garder/jeter, ajuster début/fin/accroche, ré-export d'un clip) — plus prioritaire.
+## Dark fantasy (`renderer/src/darkfantasy/`)
 
-Pièces : `src/clipper/schemas.py` (`Campaign` chargée depuis YAML, `Moment` avec `subtitles`/`action_start`/`to_verify`, `MomentList`), `workspace.py`, `transcribe.py`, `signals.py`, `prepare.py`, `check.py`, `campagnes/*.yaml`
-(une par campagne, `exemple.yaml` commenté). Recadrage `track` : centre du mouvement après compensation du
-panoramique (OpenCV `phaseCorrelate`), lissé, appliqué par `sendcmd` ; `blur` : vidéo entière sur fond flouté.
-Sources : uniquement les vidéos fournies par la campagne (NBA France : liens « Highlights » de la page Notion).
-Source déjà verticale (le Notion NBA fournit pour chaque match une version 9:16 et une 16:9) : détectée par
-`reframe.is_vertical`, mode `native` (mise à l'échelle seule, pas de recadrage) ; préférer la version verticale.
+Compte TikTok d'ambiance (tendance « 80s dark fantasy », VHS + dungeon synth), univers du Codex de l'utilisateur.
+Composition `DarkFantasy` (1080x1920, 15 s) : décor shader rendu image par image (`ShaderScene.tsx`, décors dans
+`scenes/`, ex. `codexSky.ts`) + passe VHS (`vhs.ts`) + phrase de lore révélée mot par mot en Grenze Gotisch.
+Props : `text`, `textAt` (s), `vhs` (0–1), `osd` (« PLAY ▶ »). Exportée **sans musique** (son tendance ajouté dans
+TikTok). Rendu (~1 min pour 15 s) :
 
-Règles impératives :
-- Pas de publication automatique sur TikTok/Instagram/YouTube : l'utilisateur publie lui-même.
-- Uniquement des sources autorisées par la campagne ou ses propres vidéos (`source_allowed: true` dans le YAML,
-  sinon `clip.py` refuse) ; pas de téléchargement par URL en V1.
-- Aucune clé dans le code ni dans un commit ; aucun commit sans accord explicite de l'utilisateur.
-- Machine sans GPU NVIDIA (Intel Iris Xe, i5-1334U, 32 Go) : Whisper `small` en int8 sur CPU.
-- Ordre de travail : transcription → moments → découpe 9:16 → sous-titres/accroche → validation → (après V1)
-  tableau de bord des gains Next.js + Supabase.
+```bash
+cd renderer && npx remotion render src/index.ts DarkFantasy ../output/dark-fantasy/<nom>.mp4 --gl=angle \
+  --props '{"text": "The castle never closes its eyes.", "textAt": 1.2, "vhs": 1, "osd": true}'
+```
 
 ## Pièges connus
 
