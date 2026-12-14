@@ -286,7 +286,18 @@ class KineticTitle(_OverlayWindow):
     color: str = "#FFFFFF"
 
 
-Overlay = Annotated[Union[CameraHudOverlay, ShutterFlash, KineticTitle], Field(discriminator="type")]
+class SfxOverlay(StrictModel):
+    """Bruitage de la banque (assets/sfx/bank.json) : son point d'impact (`hit_sec`) tombe sur `at`."""
+
+    type: Literal["sfx"] = "sfx"
+    at: float = Field(ge=0, description="Instant (timeline) où tombe l'impact du son : une coupe ou un temps fort")
+    sound: str = Field(min_length=1, description="Nom du son dans la banque (ex. camera_shutter, cinematic_impact)")
+    volume: float = Field(default=0.8, ge=0, le=2)
+    hit_sec: float = Field(default=0.0, ge=0, description="Impact dans le fichier son (rempli par le validateur)")
+    duration: float | None = Field(default=None, description="Durée du son (remplie par le validateur)")
+
+
+Overlay = Annotated[Union[CameraHudOverlay, ShutterFlash, KineticTitle, SfxOverlay], Field(discriminator="type")]
 
 
 class AudioTrackRef(StrictModel):
@@ -365,6 +376,13 @@ class DraftTitle(StrictModel):
     )
     animation: Literal["spring_up", "scale_in", "letter_stagger", "fade"]
     style: Literal["minimal", "bold", "outline"]
+    color: str = Field(description="Couleur hex du titre : #FFFFFF (blanc) ou #E50914 (rouge, mot géant du lieu)")
+
+
+class DraftSfx(StrictModel):
+    at: float = Field(description="Instant (timeline) où tombe l'impact du son : une coupe ou un coup fort")
+    sound: str = Field(description="Nom exact d'un son de la banque (liste SOUND EFFECTS)")
+    volume: float = Field(description="0.3 discret → 1.0 fort ; 0.6-0.8 en général")
 
 
 class TimelineDraft(StrictModel):
@@ -375,6 +393,7 @@ class TimelineDraft(StrictModel):
     camera_hud: list[DraftHud]
     shutter_flashes: list[DraftFlash]
     titles: list[DraftTitle]
+    sound_effects: list[DraftSfx] = Field(description="Bruitages de la banque, liste vide si aucun")
     editing_notes: str = Field(description="Résumé de la logique de montage")
 
 
@@ -407,6 +426,30 @@ class StyleLook(StrictModel):
     flash_times: list[float] = Field(default_factory=list, description="Pics de luminance (par exemple uniquement)")
 
 
+class FlashEvent(StrictModel):
+    at: float
+    frames: int
+    color: Literal["white", "cream", "warm", "red", "leak", "black"] = Field(
+        description="cream = voile crème, leak = brûlure de pellicule rouge→crème, red = voile rouge, black = noir"
+    )
+
+
+class StyleEffects(StrictModel):
+    """Effets mesurés automatiquement sur un montage d'exemple (ou agrégés sur le style)."""
+
+    flash_count: int = 0
+    flash_colors: dict[str, int] = Field(default_factory=dict)
+    flashes_on_cut_ratio: float | None = Field(default=None, description="Part des flashs posés sur une coupe")
+    cuts_with_flash_ratio: float | None = Field(default=None, description="Part des coupes masquées par un flash")
+    hidden_cuts: int = Field(default=0, description="Coupes cachées derrière un flash (invisibles pour PySceneDetect)")
+    cuts_on_hit_ratio: float | None = Field(default=None, description="Part des coupes à ≤ 100 ms d'un coup fort de la musique")
+    strobe_count: int = Field(default=0, description="Clignotements : même cadre, l'image alterne entre deux moments")
+    strobes: list[list[float]] = Field(default_factory=list, description="[début, fin] de chaque clignotement (s)")
+    flashes: list[FlashEvent] = Field(default_factory=list)
+    examples_with_flashes: int | None = Field(default=None, description="Agrégat : nombre d'exemples avec des flashs")
+    examples_with_strobes: int | None = Field(default=None, description="Agrégat : nombre d'exemples avec clignotement")
+
+
 class StyleReading(StrictModel):
     """Lecture qualitative d'un style (Claude Vision, rédigée à la main, ou déduite des mesures)."""
 
@@ -429,6 +472,7 @@ class StyleExample(StrictModel):
     cut_times: list[float] = Field(default_factory=list)
     pacing: StylePacing
     look: StyleLook
+    effects: StyleEffects | None = Field(default=None, description="Flashs, coupes cachées, clignotements (mesurés)")
     reading: StyleReading = Field(default_factory=StyleReading)
 
 
@@ -443,7 +487,29 @@ class StyleProfile(StrictModel):
     examples: list[StyleExample] = Field(min_length=1)
     pacing: StylePacing = Field(description="Rythme agrégé sur tous les exemples")
     look: StyleLook = Field(description="Look agrégé (moyenne pondérée par la durée)")
+    effects: StyleEffects | None = Field(default=None, description="Effets agrégés sur les exemples mesurés")
     reading: StyleReading = Field(description="Lecture de synthèse du style, donnée au directeur")
+
+
+# --------------------------------------------------------------------------------------------
+# Banque de bruitages (assets/sfx/bank.json)
+# --------------------------------------------------------------------------------------------
+
+
+class SfxSound(StrictModel):
+    name: str = Field(description="Identifiant (snake_case) utilisé par l'overlay sfx")
+    file: str = Field(description="Chemin relatif à assets/sfx/")
+    kind: Literal["riser", "impact", "click", "shutter", "ding", "whoosh", "foley"] = "foley"
+    duration: float
+    hit_sec: float = Field(description="Instant fort dans le fichier (fin d'un riser, attaque d'un clic)")
+    description: str = ""
+    source: str = ""
+    versioned: bool = Field(default=False, description="Fichier versionné (généré par le projet) ou local seulement")
+
+
+class SfxBank(StrictModel):
+    version: Literal[1] = 1
+    sounds: list[SfxSound] = Field(default_factory=list)
 
 
 # --------------------------------------------------------------------------------------------

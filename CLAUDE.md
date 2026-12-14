@@ -16,8 +16,10 @@ uv run python main.py validate                       # re-valide workspace/timel
 uv run python main.py preview                        # Remotion Studio sur la timeline courante (proxies)
 uv run python main.py render  --quality high --output ./output/final.mp4 [--no-conform]
 uv run python main.py run     --input ./input --brief ./brief.txt --output ./output/final.mp4 [--style cinematic-travel]
-uv run python main.py learn-style --name cinematic-travel --video a.mp4 [--video b.mp4 …] [--replace] [--skip-vision]  # crée ou complète un style
+uv run python main.py learn-style --name cinematic-travel --video a.mp4 [--video b.mp4 …] [--replace] [--skip-vision] [--sheets DIR] [--remeasure]  # crée ou complète un style
 uv run python main.py styles                         # liste les styles appris (styles/*.json)
+uv run python main.py sfx                            # banque de bruitages (assets/sfx/bank.json), fichiers présents ou absents
+uv run python main.py sfx-add --video v.mp4 --from 1.7 --to 2.2 --name camera_click --kind click [-d "usage"]  # extrait un son
 
 uv run pytest -v                                     # smoke test e2e (sans clé API, ~1 min, rendu Remotion réel → tests/smoke_output.mp4)
 (cd renderer && npx tsc --noEmit)                    # typecheck du renderer
@@ -37,7 +39,9 @@ src/audio_analyzer.py   librosa → workspace/audio_analysis.json
 src/video_indexer.py    keyframes (intervalle 1–1.5s ou scenedetect) → planche contact → Claude Vision → cache SHA-256
 src/llm.py              client Anthropic + appel structuré (stream, output_config.format, fallbacks serveur)
 src/director.py         brief + catalogue + audio → TimelineDraft (LLM) → Timeline → validate_timeline()
-src/style_learner.py    montages d'exemple → StyleProfile agrégé (coupes, BPM, beats, look, lectures Claude + synthèse) → styles/
+src/style_learner.py    montages d'exemple → StyleProfile agrégé (coupes + coupes cachées sous flash, BPM, coups forts, look,
+                        effets : flashs et couleur, clignotements ; lectures Claude/manuelles + synthèse) → styles/
+src/sfx_bank.py         banque de bruitages : extraction (silences retirés, normalisé), point d'impact `hit_sec`, manifeste
 src/render.py           conform des originaux (+LUT) / proxies → render_public (hard links) + render_props.json → node
 renderer/               projet Remotion 4 (TS + React 19)
   src/Root.tsx            <Composition id="Main"> + calculateMetadata (format/fps/durée depuis les props)
@@ -68,12 +72,18 @@ tests/test_smoke_e2e.py fixtures ffmpeg → ingest → audio → validateur (moc
 - `scenes` : union discriminée par `type` — `single` (`clip`, `zoom_punch`) | `nine_grid` (`cells` ×9, `reveal` `all|beats`, `reveal_times`).
 - `ClipRef` : `clip_id`, `in_sec`, `out_sec`, `speed`, `path` (original absolu, rempli par le validateur).
   Invariant : `out_sec - in_sec == (end - start) * speed`.
-- `overlays` : `camera_hud` | `shutter_flash` (`at`, `frames` 2–4, `color` white|black|warm = light leak) |
-  `kinetic_title` (`position` center|top|bottom|lower_third|split = deux mots écartés gauche/droite).
+- `overlays` : `camera_hud` | `shutter_flash` (`at`, `frames` 2–4, `color` white|black|warm = light leak|red = voile rouge) |
+  `kinetic_title` (`position` center|top|bottom|lower_third|split = deux mots écartés gauche/droite ; `color` hex) |
+  `sfx` (`at` = instant où tombe l'impact du son, `sound` = nom dans la banque, `volume` ; `hit_sec`/`duration` remplis
+  par le validateur ; le son démarre à `at - hit_sec`). `single` peut aussi porter `alt` + `switches` (clignotement
+  entre deux moments d'un plan fixe) et `clicks` (clics synthétiques).
 - `StyleProfile` v2 (styles/*.json) : un style = plusieurs `examples` (`StyleExample` : sha256, coupes,
   `pacing`, `look`, `reading` propres à chaque montage) + agrégats `pacing`/`look` + `reading` de synthèse
   (`summary`, `structure`, `title_style`, `transitions`, `color_grade`, `editing_rules`, `source`
   claude|manual|metrics) injectée dans le prompt du directeur via `--style` (section « STYLE REFERENCE »).
+  `StyleExample.effects` / `StyleProfile.effects` (`StyleEffects`) : flashs (`at`, `frames`, couleur
+  white|cream|warm|red|leak = brûlure rouge→crème|black), part des flashs sur une coupe, coupes cachées, part des
+  coupes sur un coup fort de la musique (onset ≥ 60 % du 95e centile, ±100 ms), clignotements.
 - `TimelineDraft` : projection *plate* de Timeline envoyée au LLM (tous champs requis, aucune union) pour
   rester dans les limites des Structured Outputs ; convertie par `draft_to_timeline()`.
 
@@ -83,7 +93,8 @@ tests/test_smoke_e2e.py fixtures ffmpeg → ingest → audio → validateur (moc
 2. `0 <= in_sec < out_sec <= clip_duration` (marge d'une frame source).
 3. Scènes contiguës : première à 0.0, `scene[i].end == scene[i+1].start`, dernière = `duration_sec` → ni trou noir ni chevauchement.
 4. Chaque cut est snappé au beat/onset le plus proche si |Δ| ≤ 120 ms (priorité strong_beats/downbeats > beats > onsets), puis quantifié à la frame.
-5. Overlays bornés à `[0, duration_sec]`, flashs snappés sur cut/strong beat.
+5. Overlays bornés à `[0, duration_sec]`, flashs snappés sur cut/strong beat ; bruitages snappés sur cut > strong beat >
+   beat > onset, son absent de la banque (ou de la machine) supprimé (`sfx_dropped`).
 
 ## Conventions
 
@@ -106,7 +117,28 @@ tests/test_smoke_e2e.py fixtures ffmpeg → ingest → audio → validateur (moc
   montages avec `learn-style --name cinematic-travel --video …` (doublons ignorés par SHA-256), ne pas créer un style par vidéo.
 - Avec clé API : lecture Claude Vision par exemple + synthèse de tous les exemples. Sans clé : mesures seules,
   la lecture de synthèse existante (`manual`/`claude`) est conservée.
-- Lectures actuelles de `cinematic-travel` rédigées à la main (`manual`) d'après les 2 premiers exemples.
+- **Sans clé API (cas actuel)**, Claude Code fait la lecture : `learn-style --skip-vision --sheets <dossier>` écrit une
+  planche contact dense par exemple (1 image / 0,25 s, horodatée, nommée par les 8 premiers caractères du SHA-256) ;
+  Claude Code les regarde, puis écrit `source` (description courte) et `reading` (`source: manual`) de chaque exemple
+  et la synthèse dans `styles/cinematic-travel.json` (via un script qui charge/sauve le `StyleProfile`).
+  `--remeasure` recalcule les mesures des exemples déjà présents en gardant leurs lectures.
+- `cinematic-travel` : 12 exemples (le 2026-12-14), lectures et synthèse rédigées à la main (`manual`). Constats mesurés :
+  ~75 % des coupes sur un coup fort de la musique (pas sur chaque beat), plan médian 0,6 s, flashs dans 6 exemples
+  sur 10 mesurés (87 % sur une coupe, surtout brûlures rouge→crème et blancs), clignotement dans 2.
+- Effets vus dans les exemples mais **pas encore dans le moteur** : image négative d'une frame, silhouette du sujet
+  remplie de blanc, titre derrière le sujet, clones sur plan fixe, fenêtres d'autres plans incrustées, filés (whip pan),
+  main devant l'objectif (à filmer), texte qui change de couleur sur un temps.
+
+## Bruitages (`assets/sfx/`)
+
+- `bank.json` (versionné) : `SfxBank` → `SfxSound` (`name`, `file` relatif à `assets/sfx/`, `kind`
+  riser|impact|click|shutter|ding|whoosh|foley, `duration`, `hit_sec`, `description`, `source`, `versioned`).
+- Fichiers extraits de vidéos tierces dans `assets/sfx/bank/` : **gitignorés** (licence inconnue), présents seulement sur
+  le PC de l'utilisateur ; seuls les sons générés par le projet (`click.wav` → `shutter_synth`) sont versionnés.
+  Les 10 sons actuels viennent de `exemple/ssstik.io_1797205742837.mp4` (timeline « Steal my favorite Sound Effects » :
+  bornes lues sur les étiquettes et les silences).
+- `hit_sec` : fin d'un riser (pic d'énergie), sinon attaque (50 % du pic). Un riser posé sur une coupe démarre donc avant.
+- Le directeur LLM reçoit la liste (« SOUND EFFECTS ») et remplit `TimelineDraft.sound_effects` ; titre : `DraftTitle.color`.
 
 ## Clipping (vidéo longue → clips verticaux, en cours de construction)
 

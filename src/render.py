@@ -15,6 +15,7 @@ from .config import RENDERER_DIR, Workspace
 from .ffmpeg_utils import ffprobe_json, lut3d_filter, run_ffmpeg
 from .ingest import short_hash
 from .schemas import MediaCatalog, Timeline, save_json
+from .sfx_bank import available_sounds, sound_path
 
 Log = Callable[[str], None]
 Progress = Callable[[str, float], None]
@@ -171,6 +172,19 @@ def prepare_render(
                     ref["in_sec"] = round(ref["in_sec"] - rg.start, 6)
                     ref["out_sec"] = round(ref["out_sec"] - rg.start, 6)
                     ref["src"] = f"media/{seg_name}"
+
+    # bruitages : un lien par son utilisé (le validateur a déjà écarté ceux absents de la banque)
+    sounds = available_sounds()
+    for ov in data["overlays"]:
+        if ov["type"] != "sfx":
+            continue
+        snd = sounds.get(ov["sound"])
+        if snd is None:
+            raise RenderError(f"Bruitage introuvable : {ov['sound']} (relancez `validate`)")
+        name = f"sfx_{snd.name}{sound_path(snd).suffix.lower()}"
+        if not (media_dir / name).exists():
+            _link(str(sound_path(snd)), media_dir / name)
+        ov["src"] = f"media/{name}"
 
     missing = [r["clip_id"] for r in refs if "src" not in r]
     if missing:

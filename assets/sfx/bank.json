@@ -1,0 +1,115 @@
+{
+  "version": 1,
+  "sounds": [
+    {
+      "name": "camera_click",
+      "file": "bank/camera_click.wav",
+      "kind": "click",
+      "duration": 0.352,
+      "hit_sec": 0.01,
+      "description": "Clics d'appareil photo : apparition, clignotement, changement de plan fixe",
+      "source": "ssstik.io_1797205742837.mp4 @ 1.75s",
+      "versioned": false
+    },
+    {
+      "name": "mouse_click",
+      "file": "bank/mouse_click.wav",
+      "kind": "click",
+      "duration": 0.126,
+      "hit_sec": 0.01,
+      "description": "Double clic de souris sec : petites coupes, apparition d'une fenêtre ou d'une image incrustée",
+      "source": "ssstik.io_1797205742837.mp4 @ 2.73s",
+      "versioned": false
+    },
+    {
+      "name": "ding",
+      "file": "bank/ding.wav",
+      "kind": "ding",
+      "duration": 0.39,
+      "hit_sec": 0.0,
+      "description": "Ding clair et court : apparition d'un titre, d'un détail, d'une info",
+      "source": "ssstik.io_1797205742837.mp4 @ 2.23s",
+      "versioned": false
+    },
+    {
+      "name": "iphone_charging",
+      "file": "bank/iphone_charging.wav",
+      "kind": "ding",
+      "duration": 0.948,
+      "hit_sec": 0.01,
+      "description": "Carillon de charge iPhone : moment téléphone, écran, notification",
+      "source": "ssstik.io_1797205742837.mp4 @ 3.29s",
+      "versioned": false
+    },
+    {
+      "name": "gear",
+      "file": "bank/gear.wav",
+      "kind": "foley",
+      "duration": 0.696,
+      "hit_sec": 0.04,
+      "description": "Cliquetis mécanique régulier : mise au point, bague d'objectif, rembobinage",
+      "source": "ssstik.io_1797205742837.mp4 @ 5.50s",
+      "versioned": false
+    },
+    {
+      "name": "mac_typing",
+      "file": "bank/mac_typing.wav",
+      "kind": "foley",
+      "duration": 1.102,
+      "hit_sec": 0.17,
+      "description": "Frappe clavier ~1,2 s : titre qui s'écrit lettre par lettre, écran d'ordinateur",
+      "source": "ssstik.io_1797205742837.mp4 @ 4.34s",
+      "versioned": false
+    },
+    {
+      "name": "cinematic_impact",
+      "file": "bank/cinematic_impact.wav",
+      "kind": "impact",
+      "duration": 2.282,
+      "hit_sec": 0.03,
+      "description": "Gros impact grave avec traîne : drop, titre principal, dernier plan",
+      "source": "ssstik.io_1797205742837.mp4 @ 7.57s",
+      "versioned": false
+    },
+    {
+      "name": "metallic_riser",
+      "file": "bank/metallic_riser.wav",
+      "kind": "riser",
+      "duration": 1.608,
+      "hit_sec": 1.39,
+      "description": "Montée métallique ~1,6 s qui finit sur la coupe : accroche, entrée de la rythmique",
+      "source": "ssstik.io_1797205742837.mp4 @ 0.00s",
+      "versioned": false
+    },
+    {
+      "name": "punch_stop_riser",
+      "file": "bank/punch_stop_riser.wav",
+      "kind": "riser",
+      "duration": 0.792,
+      "hit_sec": 0.69,
+      "description": "Montée qui s'arrête net : juste avant le drop ou une coupe forte",
+      "source": "ssstik.io_1797205742837.mp4 @ 6.69s",
+      "versioned": false
+    },
+    {
+      "name": "camera_shutter",
+      "file": "bank/camera_shutter.wav",
+      "kind": "shutter",
+      "duration": 0.306,
+      "hit_sec": 0.07,
+      "description": "Déclencheur d'appareil photo : flash blanc, arrêt sur image, photo",
+      "source": "ssstik.io_1797205742837.mp4 @ 6.26s",
+      "versioned": false
+    },
+    {
+      "name": "shutter_synth",
+      "file": "click.wav",
+      "kind": "shutter",
+      "duration": 0.12,
+      "hit_sec": 0.0,
+      "description": "Déclencheur synthétique (numpy, libre de droits) : clignotements",
+      "source": "assets/sfx/make_click.py",
+      "versioned": true
+    }
+  ]
+}

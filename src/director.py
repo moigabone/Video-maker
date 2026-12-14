@@ -18,6 +18,7 @@ from .config import (
     Workspace,
     director_model,
 )
+from .sfx_bank import available_sounds
 from .schemas import (
     AudioAnalysis,
     AudioTrackRef,
@@ -26,6 +27,7 @@ from .schemas import (
     KineticTitle,
     MediaCatalog,
     NineGridScene,
+    SfxOverlay,
     ShutterFlash,
     SingleScene,
     StyleProfile,
@@ -85,7 +87,11 @@ STRUCTURE RULES
      (cinematic / travel / film looks), "red" for a red wash on the very strongest hits (hook exit, drop).
    - titles: very short (<= 5 words), in the brief's language, readable (>= 1.2 s), never overlapping each
      other; use subtitle "" when none. position "split" puts a two-word title on the far left and far right
-     of the frame (word by word reveal) over the hook shot — the travel-vlog signature.
+     of the frame (word by word reveal) over the hook shot — the travel-vlog signature. color: "#FFFFFF" by
+     default, "#E50914" (red) for one giant place-name word when the style asks for it.
+   - sound_effects: optional, only sounds listed under SOUND EFFECTS (exact names). `at` = where the sound's
+     impact lands (a cut or a strong hit): a riser's impact is its END, so at = the cut it leads into. Sparse:
+     2-6 per edit, never two within 0.3 s, volume 0.5-0.9. Empty list when the bank is empty.
 7. duration_sec: honour the target duration given in the request (it must also fit in the music after
    audio_start_offset).
 Write intent / editing_notes briefly, in the brief's language."""
@@ -146,6 +152,12 @@ def build_director_prompt(
         from .style_learner import style_prompt_section
 
         parts.append(style_prompt_section(style))
+    sounds = available_sounds()
+    if sounds:
+        parts.append("## SOUND EFFECTS (bank: name — kind, duration, impact at)\n" + "\n".join(
+            f"- {s.name} — {s.kind}, {s.duration:.2f}s, impact at {s.hit_sec:.2f}s: {s.description}" for s in sounds.values()))
+    else:
+        parts.append("## SOUND EFFECTS\nBank empty on this machine: sound_effects = [].")
     parts.append("Return the TimelineDraft JSON.")
     return "\n\n".join(parts)
 
@@ -231,7 +243,8 @@ def heuristic_draft(
         shutter_flashes=[DraftFlash(at=0.0, color="warm" if style else "white", frames=3)],
         titles=[DraftTitle(start=0.2, end=min(duration, max(2.0, cuts[1] if len(cuts) > 2 else 2.0)), text=title, subtitle="",
                            position="split" if split_title else "center", animation="spring_up",
-                           style="bold" if split_title else "minimal")],
+                           style="bold" if split_title else "minimal", color="#FFFFFF")],
+        sound_effects=[],
         editing_notes="Brouillon heuristique hors-ligne (sans LLM)" + (f", style {style.name}." if style else "."),
     )
 
@@ -386,7 +399,9 @@ def _styled_draft(
         camera_hud=[DraftHud(start=0.0, end=cuts[1], aperture="F 2.0", iso="ISO 1600", shutter="1/60")],
         shutter_flashes=[DraftFlash(at=f, color="warm", frames=3) for f in sorted(flashes)],
         titles=[DraftTitle(start=0.2, end=cuts[1], text=title, subtitle="",
-                           position="split" if len(words) == 2 else "center", animation="spring_up", style="bold")],
+                           position="split" if len(words) == 2 else "center", animation="spring_up", style="bold",
+                           color="#FFFFFF")],
+        sound_effects=[],
         editing_notes=f"Brouillon hors-ligne style {style.name} : {len(scenes)} plans calés sur les accents"
                       + (f", entrée de la rythmique à {key:.2f}s." if key is not None else "."),
     )
@@ -418,8 +433,12 @@ def draft_to_timeline(draft: TimelineDraft, catalog: MediaCatalog, audio: AudioA
         overlays.append(ShutterFlash(at=max(0.0, f.at), frames=int(min(4, max(2, f.frames))), color=f.color))
     for t in draft.titles:
         if t.end > t.start and t.text.strip():
+            color = t.color.strip() if re.fullmatch(r"#[0-9A-Fa-f]{6}", t.color.strip()) else "#FFFFFF"
             overlays.append(KineticTitle(start=max(0.0, t.start), end=t.end, text=t.text.strip(), subtitle=t.subtitle.strip() or None,
-                                         position=t.position, animation=t.animation, style=t.style))
+                                         position=t.position, animation=t.animation, style=t.style, color=color))
+    for x in draft.sound_effects:
+        if x.sound.strip():
+            overlays.append(SfxOverlay(at=max(0.0, x.at), sound=x.sound.strip(), volume=min(1.5, max(0.0, x.volume))))
     audio_ref = None
     if audio:
         asset = catalog.audio_asset(audio_id=audio.audio_id, path=audio.source)
@@ -695,8 +714,29 @@ def validate_timeline(
     # --- overlays
     cut_points = list(cuts)  # débuts de scènes (dont 0.0) + fin du montage
     flash_tiers = [cuts[:-1]] + tiers[:2]
+    sfx_tiers = [cuts[:-1]] + tiers  # un bruitage peut aussi tomber sur un simple onset (clic, frappe)
+    sounds = available_sounds()
     overlays = []
     for ov in tl.overlays:
+        if isinstance(ov, SfxOverlay):
+            snd = sounds.get(ov.sound)
+            if snd is None:
+                report.add("sfx_dropped", f"bruitage « {ov.sound} » absent de la banque ou de cette machine : supprimé")
+                continue
+            if ov.at > end_q - frame + 1e-6:
+                report.add("overlay_dropped", f"bruitage {ov.sound} à {ov.at:.3f}s hors montage supprimé")
+                continue
+            at = ov.at
+            for tier in sfx_tiers:
+                cand = _nearest(tier, at, tolerance)
+                if cand is not None:
+                    at = cand
+                    break
+            at = _q(min(max(0.0, at), end_q - frame), fps)
+            if abs(at - ov.at) > 1e-3:
+                report.add("sfx_snapped", f"bruitage {ov.sound} {ov.at:.3f}s → {at:.3f}s", before=round(ov.at, 3), after=at)
+            overlays.append(ov.model_copy(update={"at": at, "hit_sec": snd.hit_sec, "duration": snd.duration}))
+            continue
         if isinstance(ov, ShutterFlash):
             if ov.at > end_q - 2 * frame + tolerance:
                 report.add("overlay_dropped", f"flash à {ov.at:.3f}s hors montage supprimé")
@@ -728,7 +768,7 @@ def validate_timeline(
         if abs(start - ov.start) > 1e-3 or abs(end - ov.end) > 1e-3:
             report.add("overlay_clamped", f"{ov.type} [{ov.start:.3f}-{ov.end:.3f}] → [{start:.3f}-{end:.3f}]")
         overlays.append(ov.model_copy(update={"start": start, "end": end}))
-    overlays.sort(key=lambda o: o.at if isinstance(o, ShutterFlash) else o.start)
+    overlays.sort(key=lambda o: o.at if isinstance(o, (ShutterFlash, SfxOverlay)) else o.start)
     tl.overlays = overlays
 
     tl = Timeline.model_validate(tl.model_dump())  # revalidation Pydantic stricte
@@ -764,9 +804,9 @@ def assert_timeline_invariants(tl: Timeline, catalog: MediaCatalog) -> None:
         if isinstance(s, NineGridScene) and len(s.cells) != 9:
             raise TimelineValidationError(f"scene[{k}]: une grille doit avoir 9 cases")
     for ov in tl.overlays:
-        if isinstance(ov, ShutterFlash):
+        if isinstance(ov, (ShutterFlash, SfxOverlay)):
             if not (0 <= ov.at <= tl.duration_sec):
-                raise TimelineValidationError(f"flash hors montage : {ov.at}")
+                raise TimelineValidationError(f"{ov.type} hors montage : {ov.at}")
         elif not (0 <= ov.start < ov.end <= tl.duration_sec + eps):
             raise TimelineValidationError(f"overlay hors montage : {ov}")
 

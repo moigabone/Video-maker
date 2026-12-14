@@ -76,7 +76,19 @@ export type KineticTitleData = {
   color: string;
 };
 
-export type Overlay = CameraHudData | ShutterFlashData | KineticTitleData;
+/** Bruitage de la banque : son impact (`hit_sec` dans le fichier) tombe sur `at`. */
+export type SfxData = {
+  type: 'sfx';
+  at: number;
+  sound: string;
+  volume: number;
+  hit_sec: number;
+  duration?: number | null;
+  /** Chemin dans render_public (rempli par render.py) */
+  src?: string;
+};
+
+export type Overlay = CameraHudData | ShutterFlashData | KineticTitleData | SfxData;
 
 export type AudioTrack = {
   audio_id?: string | null;

@@ -20,8 +20,10 @@ from pathlib import Path
 import numpy as np
 
 from .config import PROJECT_ROOT, director_model, vision_model
-from .ffmpeg_utils import probe_video, run_ffmpeg
+from .ffmpeg_utils import ffmpeg_stdout, probe_video, run_ffmpeg
 from .schemas import (
+    FlashEvent,
+    StyleEffects,
     StyleExample,
     StyleLook,
     StylePacing,
@@ -39,9 +41,11 @@ SAMPLE_FPS = 10
 BEAT_TOLERANCE = 0.080
 
 TOOLBOX = """Outils du monteur automatique : plans `single` (avec zoom_punch), mosaïque `nine_grid`, `camera_hud`,
-`shutter_flash` (white / black / warm = light leak, 2-4 frames), `kinetic_title` (positions center / top /
-bottom / lower_third / split = deux mots écartés gauche-droite ; animations spring_up / scale_in /
-letter_stagger / fade ; styles minimal / bold / outline), vitesse de lecture, cuts calés sur les beats."""
+`shutter_flash` (white / black / warm = light leak / red = voile rouge, 2-4 frames), `kinetic_title` (positions
+center / top / bottom / lower_third / split = deux mots écartés gauche-droite ; animations spring_up / scale_in /
+letter_stagger / fade ; styles minimal / bold / outline ; couleur libre), clignotement sur plan fixe (calque `alt` +
+`switches`), bruitages de la banque (`sfx` : riser, clic, déclencheur, ding, impact), vitesse de lecture, cuts
+calés sur les coups forts de la musique."""
 
 
 def _noop(_: str) -> None:
@@ -78,7 +82,10 @@ def detect_content_end(frames: np.ndarray, fps: int = SAMPLE_FPS, min_outro_sec:
     luma = frames.mean(axis=(1, 2, 3))
     diff = np.r_[0.0, np.abs(np.diff(frames, axis=0)).mean(axis=(1, 2, 3))]
     end = len(frames)
-    while end > 0 and luma[end - 1] < 45 and diff[end - 1] < 4:
+    # < 12 : la barre animée de la carte TikTok bouge l'image jusqu'à ~9/255
+    while end > 0 and luma[end - 1] < 45 and diff[end - 1] < 12:
+        end -= 1
+    if end > 0 and luma[end - 1] < 45 and end < len(frames):  # première image sombre de la carte (gros saut)
         end -= 1
     if (len(frames) - end) / fps >= min_outro_sec and end > 0:
         return round(end / fps, 3)
@@ -114,6 +121,187 @@ def measure_look(frames: np.ndarray, fps: int = SAMPLE_FPS) -> StyleLook:
         flashes_per_10s=round(len(flashes) / duration * 10, 2) if duration > 0 else 0.0,
         flash_times=flashes,
     )
+
+
+# ---------------------------------------------------------------------------- effets (flashs, coupes cachées, clignotements)
+
+def native_frames(path: str | Path, end: float) -> tuple[np.ndarray, float]:
+    """Toutes les images (64x36 RGB) jusqu'à `end`, à la cadence d'origine : les flashs durent 1 à 4 images."""
+    fps = probe_video(path).fps or 30.0
+    raw = ffmpeg_stdout(["-i", str(path), "-t", f"{end:.3f}", "-vf", "scale=64:36", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+    return np.frombuffer(raw, np.uint8).reshape(-1, 36, 64, 3).astype(np.float64), fps
+
+
+def _rolling_median(x: np.ndarray, k: int = 15) -> np.ndarray:
+    pad = k // 2
+    xp = np.pad(x, (pad, pad), mode="edge")
+    return np.array([np.median(xp[i:i + k]) for i in range(len(x))])
+
+
+def _flash_color(rgb: np.ndarray, luma: np.ndarray, i: int, j: int, pk: int) -> str:
+    r, g, b = rgb[pk]
+    reds = [k for k in range(i, j + 1) if rgb[k][0] - (rgb[k][1] + rgb[k][2]) / 2 > 60 and rgb[k][1] < 120]
+    if luma[pk] < 25:
+        return "black"
+    if reds:
+        return "leak" if any(luma[k] > 170 for k in range(i, j + 1)) else "red"  # brûlure rouge→crème / voile rouge
+    if r > 180 and g > 150 and r - b > 30:
+        return "cream"
+    return "warm" if r - b > 50 else "white"
+
+
+def detect_flashes(frames: np.ndarray, fps: float) -> list[FlashEvent]:
+    """Pics brefs (≤ 8 images) de luminance ou de rouge au-dessus de la médiane glissante, ou chute au noir."""
+    n = len(frames)
+    rgb = frames.reshape(n, -1, 3).mean(axis=1)
+    luma = rgb @ np.array([0.299, 0.587, 0.114])
+    red = rgb[:, 0] - (rgb[:, 1] + rgb[:, 2]) / 2
+    lb, rb = _rolling_median(luma), _rolling_median(red)
+    hot = ((luma - lb > 35) & (luma > 110)) | (red - rb > 35) | ((lb - luma > 45) & (luma < 25))
+    events: list[FlashEvent] = []
+    i = 0
+    while i < n:
+        if not hot[i]:
+            i += 1
+            continue
+        j = i
+        while j + 1 < n and hot[j + 1]:
+            j += 1
+        if j - i + 1 <= 8:
+            pk = i + int(np.argmax(np.abs(luma[i:j + 1] - lb[i:j + 1]) + np.abs(red[i:j + 1] - rb[i:j + 1])))
+            events.append(FlashEvent(at=round(i / fps, 3), frames=j - i + 1, color=_flash_color(rgb, luma, i, j, pk)))
+        i = j + 1
+    return events
+
+
+def hidden_cuts(frames: np.ndarray, fps: float, flashes: Sequence[FlashEvent], threshold: float = 30.0) -> list[float]:
+    """Coupe masquée par un flash : l'image juste avant et celle juste après n'ont rien à voir (instant = début du flash)."""
+    out = []
+    for e in flashes:
+        a = int(round(e.at * fps)) - 1
+        b = a + e.frames + 1
+        if a >= 0 and b < len(frames) and np.abs(frames[b] - frames[a]).mean() > threshold:
+            out.append(round(e.at, 3))
+    return out
+
+
+def detect_strobes(frames: np.ndarray, fps: float, flashes: Sequence[FlashEvent]) -> list[list[float]]:
+    """Clignotement : même cadre fixe, l'image alterne entre deux moments (une partie change entre i et i+1, rien entre i et i+2)."""
+    n = len(frames)
+    if n < 4:
+        return []
+    flash_frames = {int(round(e.at * fps)) + k for e in flashes for k in range(e.frames)}
+
+    def changed(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+        return (np.abs(a - b).max(axis=-1) > 30).mean(axis=(1, 2))
+
+    f1, f2 = changed(frames[1:], frames[:-1]), changed(frames[2:], frames[:-2])
+    tog = np.zeros(n, bool)
+    for k in range(len(f2)):
+        if f1[k] > 0.02 and f1[k + 1] > 0.02 and f2[k] < 0.3 * min(f1[k], f1[k + 1]) and k + 1 not in flash_frames:
+            tog[k + 1] = True
+    strobes, i = [], 0
+    while i < n:
+        if not tog[i]:
+            i += 1
+            continue
+        j = i
+        while j + 2 < n and (tog[j + 1] or tog[j + 2]):
+            j += 1
+        if j - i >= 2:
+            strobes.append([round(i / fps, 2), round((j + 1) / fps, 2)])
+        i = j + 1
+    return strobes
+
+
+def musical_hits(wav: Path, end: float) -> list[float]:
+    """Coups forts de la musique : onsets dont la force dépasse 60 % du 95e centile."""
+    import librosa
+
+    y, sr = librosa.load(str(wav), sr=22050, duration=end)
+    env = librosa.onset.onset_strength(y=y, sr=sr)
+    times = librosa.times_like(env, sr=sr)
+    onsets = librosa.onset.onset_detect(onset_envelope=env, sr=sr)
+    p95 = float(np.percentile(env, 95)) if len(env) else 0.0
+    return [round(float(times[i]), 3) for i in onsets if env[i] > 0.6 * p95]
+
+
+def _near_ratio(times: Sequence[float], targets: Sequence[float], tol: float) -> float | None:
+    if not times:
+        return None
+    if not targets:
+        return 0.0
+    t = np.asarray(targets)
+    return round(float(np.mean([np.min(np.abs(t - x)) <= tol for x in times])), 3)
+
+
+def measure_effects(flashes: list[FlashEvent], hidden: list[float], strobes: list[list[float]], cuts: list[float],
+                    hits: list[float]) -> StyleEffects:
+    colors: dict[str, int] = {}
+    for e in flashes:
+        colors[e.color] = colors.get(e.color, 0) + 1
+    return StyleEffects(
+        flash_count=len(flashes),
+        flash_colors=colors,
+        flashes_on_cut_ratio=_near_ratio([e.at for e in flashes], cuts, 0.12),
+        cuts_with_flash_ratio=_near_ratio(cuts, [e.at for e in flashes], 0.12),
+        hidden_cuts=len(hidden),
+        cuts_on_hit_ratio=_near_ratio(cuts, hits, 0.10) if hits else None,
+        strobe_count=len(strobes),
+        strobes=strobes,
+        flashes=flashes,
+    )
+
+
+def aggregate_effects(examples: Sequence[StyleExample]) -> StyleEffects | None:
+    fx = [e.effects for e in examples if e.effects is not None]
+    if not fx:
+        return None
+    colors: dict[str, int] = {}
+    for f in fx:
+        for c, k in f.flash_colors.items():
+            colors[c] = colors.get(c, 0) + k
+    cuts = [max(0, e.pacing.shot_count - 1) for e in examples if e.effects is not None]
+    r = lambda x: None if x is None else round(x, 3)  # noqa: E731
+    return StyleEffects(
+        flash_count=sum(f.flash_count for f in fx),
+        flash_colors=colors,
+        flashes_on_cut_ratio=r(_weighted([f.flashes_on_cut_ratio for f in fx], [f.flash_count for f in fx])),
+        cuts_with_flash_ratio=r(_weighted([f.cuts_with_flash_ratio for f in fx], cuts)),
+        hidden_cuts=sum(f.hidden_cuts for f in fx),
+        cuts_on_hit_ratio=r(_weighted([f.cuts_on_hit_ratio for f in fx], cuts)),
+        strobe_count=sum(f.strobe_count for f in fx),
+        examples_with_flashes=sum(1 for f in fx if f.flash_count),
+        examples_with_strobes=sum(1 for f in fx if f.strobe_count),
+    )
+
+
+def save_contact_sheet(path: Path, end: float, out: Path, step: float | None = None, width: int = 220, cols: int = 10) -> Path:
+    """Planche dense horodatée (1 image / 0,25 s, 0,5 s au-delà de 20 s) pour qu'un humain ou Claude Code lise le montage."""
+    from PIL import Image, ImageDraw
+
+    step = step or (0.25 if end < 20 else 0.5)
+    w, h = probe_video(path).width, probe_video(path).height
+    height = max(1, round(width * h / w))
+    times = [round(float(t), 2) for t in np.arange(0.0, end, step)]
+    thumbs = []
+    for t in times:
+        raw = ffmpeg_stdout(["-ss", f"{t:.3f}", "-i", str(path), "-frames:v", "1", "-vf", f"scale={width}:{height}",
+                             "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+        if len(raw) < width * height * 3:
+            continue
+        im = Image.frombytes("RGB", (width, height), raw[: width * height * 3])
+        d = ImageDraw.Draw(im)
+        d.rectangle([0, 0, 40, 13], fill=(0, 0, 0))
+        d.text((2, 1), f"{t:.2f}", fill=(255, 255, 0))
+        thumbs.append(im)
+    rows = max(1, (len(thumbs) + cols - 1) // cols)
+    sheet = Image.new("RGB", (cols * width, rows * height))
+    for k, im in enumerate(thumbs):
+        sheet.paste(im, ((k % cols) * width, (k // cols) * height))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(out, quality=82)
+    return out
 
 
 # ---------------------------------------------------------------------------- rythme
@@ -294,8 +482,13 @@ def synthesize_reading(examples: Sequence[StyleExample], pacing: StylePacing, lo
 
 # ---------------------------------------------------------------------------- API publique
 
-def measure_example(video: str | Path, *, end: float | None = None, source: str | None = None, log: Log = _noop) -> tuple[StyleExample, Path, float]:
-    """Mesures déterministes d'un montage d'exemple → (StyleExample, chemin, fin utile)."""
+def measure_example(video: str | Path, *, end: float | None = None, source: str | None = None, log: Log = _noop,
+                    sheets_dir: Path | None = None) -> tuple[StyleExample, Path, float]:
+    """Mesures déterministes d'un montage d'exemple → (StyleExample, chemin, fin utile).
+
+    Coupes = PySceneDetect + coupes cachées derrière un flash ; effets = flashs (couleur), clignotements,
+    part des coupes sur un coup fort de la musique. `sheets_dir` : planche contact dense pour lecture humaine.
+    """
     from .audio_analyzer import analyze_file
 
     path = Path(video).expanduser().resolve()
@@ -308,23 +501,35 @@ def measure_example(video: str | Path, *, end: float | None = None, source: str 
         if end < probe.duration - 0.2:
             log(f"{path.name} : écran de fin détecté, analyse limitée à 0-{end:.2f}s (sur {probe.duration:.2f}s)")
     end = min(end, probe.duration)
-    cuts = detect_cuts(path, end)
-    bpm, beats = None, []
+    native, nfps = native_frames(path, end)
+    flashes = detect_flashes(native, nfps)
+    hidden = hidden_cuts(native, nfps, flashes)
+    scene_cuts = detect_cuts(path, end)
+    cuts = sorted(scene_cuts + [h for h in hidden if not scene_cuts or min(abs(h - c) for c in scene_cuts) > 0.15])
+    strobes = detect_strobes(native, nfps, flashes)
+    bpm, beats, hits = None, [], []
     if probe.has_audio:
         with tempfile.TemporaryDirectory() as td:
             wav = Path(td) / "audio.wav"
             run_ffmpeg(["-i", str(path), "-t", f"{end:.3f}", "-vn", "-ac", "1", "-ar", "22050", str(wav)])
             audio = analyze_file(wav)
+            hits = musical_hits(wav, end)
         bpm, beats = audio.bpm or None, audio.beats
     pacing = measure_pacing(cuts, end, bpm, beats)
     look = measure_look(frames[: max(1, int(end * SAMPLE_FPS))])
+    effects = measure_effects(flashes, [h for h in hidden if h in cuts], strobes, cuts, hits)
+    sha = _sha256(path)
+    if sheets_dir is not None:
+        sheet = save_contact_sheet(path, end, Path(sheets_dir) / f"{sha[:8]}.jpg")
+        log(f"{path.name} : planche contact → {sheet}")
     example = StyleExample(
         source=source or path.name,
-        sha256=_sha256(path),
+        sha256=sha,
         format_hint="16:9" if probe.width > probe.height else "9:16",
         cut_times=cuts,
         pacing=pacing,
         look=look,
+        effects=effects,
         reading=metrics_reading(pacing, look),
     )
     return example, path, end
@@ -345,8 +550,8 @@ def rebuild_profile(profile: StyleProfile, *, use_api: bool = False, client=None
         reading = profile.examples[0].reading
     else:
         reading = metrics_reading(pacing, look)
-    return profile.model_copy(update={"pacing": pacing, "look": look, "format_hint": fmt, "reading": reading,
-                                      "updated_at": utc_now()})
+    return profile.model_copy(update={"pacing": pacing, "look": look, "effects": aggregate_effects(profile.examples),
+                                      "format_hint": fmt, "reading": reading, "updated_at": utc_now()})
 
 
 def learn_style(
@@ -359,8 +564,13 @@ def learn_style(
     replace: bool = False,
     log: Log = _noop,
     client=None,
+    sheets_dir: Path | None = None,
+    remeasure: bool = False,
 ) -> StyleProfile:
-    """Crée le style `name` ou lui ajoute des montages d'exemple, puis enregistre styles/<nom>.json."""
+    """Crée le style `name` ou lui ajoute des montages d'exemple, puis enregistre styles/<nom>.json.
+
+    `remeasure` : un exemple déjà connu (même SHA-256) voit ses mesures recalculées, sa lecture est conservée.
+    """
     if isinstance(videos, (str, Path)):
         videos = [videos]
     if end is not None and len(videos) != 1:
@@ -373,9 +583,16 @@ def learn_style(
 
     added = 0
     for video in videos:
-        example, vpath, vend = measure_example(video, end=end, log=log)
+        example, vpath, vend = measure_example(video, end=end, log=log, sheets_dir=sheets_dir)
         if example.sha256 in known:
-            log(f"{vpath.name} : déjà dans le style « {slug} », ignoré")
+            if remeasure:
+                k = next(i for i, e in enumerate(examples) if e.sha256 == example.sha256)
+                old = examples[k]
+                examples[k] = example.model_copy(update={"source": old.source, "added_at": old.added_at, "reading": old.reading})
+                added += 1
+                log(f"{vpath.name} : mesures recalculées (lecture conservée)")
+            else:
+                log(f"{vpath.name} : déjà dans le style « {slug} », ignoré")
             continue
         if use_vision:
             log(f"{vpath.name} : lecture du style par Claude Vision")
@@ -410,6 +627,19 @@ def load_style(name_or_path: str, styles_dir: Path = STYLES_DIR) -> StyleProfile
     return load_model(p, StyleProfile)
 
 
+def _effects_line(fx: StyleEffects, n_examples: int) -> str:
+    parts = []
+    if fx.cuts_on_hit_ratio is not None:
+        parts.append(f"{fx.cuts_on_hit_ratio:.0%} of cuts land on a strong musical hit (not just any beat)")
+    if fx.examples_with_flashes:
+        colors = ", ".join(f"{c} ×{k}" for c, k in sorted(fx.flash_colors.items(), key=lambda kv: -kv[1]))
+        parts.append(f"flashes in {fx.examples_with_flashes}/{n_examples} examples ({colors})"
+                     + (f", {fx.flashes_on_cut_ratio:.0%} of them on a cut" if fx.flashes_on_cut_ratio is not None else ""))
+    if fx.examples_with_strobes:
+        parts.append(f"same-frame blink/strobe in {fx.examples_with_strobes}/{n_examples} examples")
+    return "measured effects: " + "; ".join(parts)
+
+
 def style_prompt_section(style: StyleProfile) -> str:
     """Section « STYLE REFERENCE » injectée dans le prompt du directeur."""
     pc, rd = style.pacing, style.reading
@@ -428,6 +658,7 @@ def style_prompt_section(style: StyleProfile) -> str:
         + f", {pc.cuts_per_10s:g} cuts / 10 s"
         + (f", {pc.cuts_on_half_beat_ratio:.0%} of cuts on a beat or half-beat" if pc.cuts_on_half_beat_ratio is not None else "")
         + (f", {style.look.flashes_per_10s:g} flashes / 10 s" if style.look.flashes_per_10s else ""),
+        *([_effects_line(style.effects, len(style.examples))] if style.effects else []),
         "style rules:",
         *[f"- {r}" for r in rd.editing_rules],
         "Follow this style for rhythm, titles, transitions and structure. It overrides the generic rhythm rule 3, "

@@ -294,6 +294,8 @@ def learn_style_cmd(
     end: Optional[float] = typer.Option(None, "--end", help="Fin utile en secondes, une seule vidéo (défaut : écran de fin détecté)"),
     skip_vision: bool = typer.Option(False, "--skip-vision", help="Mesures seules, sans lecture par Claude"),
     replace: bool = typer.Option(False, "--replace", help="Repartir de zéro au lieu d'ajouter au style existant"),
+    sheets: Optional[Path] = typer.Option(None, "--sheets", help="Dossier où écrire une planche contact dense par exemple (lecture par Claude Code)"),
+    remeasure: bool = typer.Option(False, "--remeasure", help="Recalculer les mesures des exemples déjà présents (lectures conservées)"),
 ) -> None:
     """Crée ou complète un style à partir d'un ou plusieurs montages d'exemple « dans le même délire »."""
     from src.llm import LLMError
@@ -304,7 +306,8 @@ def learn_style_cmd(
         log("[yellow]pas de ANTHROPIC_API_KEY : mesures seules (sans lecture qualitative)[/yellow]")
     console.rule(f"[bold cyan]Apprentissage du style « {name} »")
     try:
-        profile = learn_style(video, name, end=end, use_vision=use_vision, replace=replace, log=log)
+        profile = learn_style(video, name, end=end, use_vision=use_vision, replace=replace, log=log,
+                              sheets_dir=sheets, remeasure=remeasure)
     except (FileNotFoundError, LLMError, RuntimeError, ValueError) as e:
         fail(str(e))
     pc = profile.pacing
@@ -333,6 +336,50 @@ def styles_cmd() -> None:
         pc = st.pacing
         table.add_row(st.name, str(len(st.examples)), f"{pc.median_shot_sec:.2f}s", f"{pc.bpm:.0f}" if pc.bpm else "-", st.reading.summary[:70])
     console.print(table)
+
+
+# ------------------------------------------------------------------------------------- bruitages
+
+KINDS = "riser | impact | click | shutter | ding | whoosh | foley"
+
+
+@app.command("sfx")
+def sfx_cmd() -> None:
+    """Liste la banque de bruitages (assets/sfx/bank.json) et signale les fichiers absents de cette machine."""
+    from src.sfx_bank import BANK_FILE, available_sounds, load_bank
+
+    bank = load_bank()
+    if not bank.sounds:
+        console.print(f"Banque vide : `python main.py sfx-add --video v.mp4 --from 1.2 --to 2.0 --name clic --kind click` ({BANK_FILE})")
+        return
+    present = available_sounds(bank)
+    table = Table(header_style="bold")
+    for col in ("nom", "type", "durée", "impact", "fichier", "description"):
+        table.add_column(col)
+    for s in bank.sounds:
+        table.add_row(s.name, s.kind, f"{s.duration:.2f}s", f"{s.hit_sec:.2f}s",
+                      "[green]ok[/green]" if s.name in present else "[red]absent[/red]", s.description[:60])
+    console.print(table)
+
+
+@app.command("sfx-add")
+def sfx_add_cmd(
+    video: Path = typer.Option(..., "--video", "-v", help="Vidéo ou fichier audio source"),
+    start: float = typer.Option(..., "--from", help="Début du son (s)"),
+    end: float = typer.Option(..., "--to", help="Fin du son (s)"),
+    name: str = typer.Option(..., "--name", "-n", help="Nom du son dans la banque"),
+    kind: str = typer.Option("foley", "--kind", "-k", help=KINDS),
+    description: str = typer.Option("", "--description", "-d", help="À quoi il sert (aide au choix)"),
+    fade_out: float = typer.Option(0.015, "--fade-out", help="Fondu de sortie (s), plus long si le son est coupé net"),
+) -> None:
+    """Extrait un bruitage d'une vidéo (silences de bord retirés, normalisé) et l'ajoute à la banque."""
+    from src.sfx_bank import add_sound
+
+    try:
+        s = add_sound(video, start, end, name, kind, description, fade_out=fade_out)
+    except (ValueError, OSError) as e:
+        fail(str(e))
+    log(f"[green]✓[/green] {s.name} ({s.kind}) : {s.duration:.2f}s, impact à {s.hit_sec:.2f}s → assets/sfx/{s.file}")
 
 
 if __name__ == "__main__":

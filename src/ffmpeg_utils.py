@@ -23,10 +23,20 @@ def require_binaries(*names: str) -> None:
 def run_ffmpeg(args: list[str], *, timeout: float | None = None) -> None:
     """Lance ffmpeg avec des arguments déjà découpés. Lève FFmpegError avec la fin de stderr."""
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y", *args]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
     if proc.returncode != 0:
         tail = "\n".join(proc.stderr.strip().splitlines()[-15:])
         raise FFmpegError(f"ffmpeg a échoué ({proc.returncode}) : {' '.join(cmd)}\n{tail}")
+
+
+def ffmpeg_stdout(args: list[str], *, timeout: float | None = None) -> bytes:
+    """Lance ffmpeg et renvoie sa sortie brute (ex. `-f f32le -` ou `-f rawvideo -`)."""
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", *args]
+    proc = subprocess.run(cmd, capture_output=True, timeout=timeout)
+    if proc.returncode != 0:
+        tail = "\n".join(proc.stderr.decode("utf-8", "replace").strip().splitlines()[-15:])
+        raise FFmpegError(f"ffmpeg a échoué ({proc.returncode}) : {' '.join(cmd)}\n{tail}")
+    return proc.stdout
 
 
 def ffprobe_json(path: str | Path) -> dict:
@@ -34,7 +44,7 @@ def ffprobe_json(path: str | Path) -> dict:
         "ffprobe", "-v", "error", "-print_format", "json",
         "-show_format", "-show_streams", str(path),
     ]
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if proc.returncode != 0:
         raise FFmpegError(f"ffprobe a échoué sur {path}: {proc.stderr.strip()}")
     return json.loads(proc.stdout or "{}")

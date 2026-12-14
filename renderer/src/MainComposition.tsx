@@ -67,6 +67,18 @@ export const MainComposition: React.FC<RenderProps> = ({timeline}) => {
           </Sequence>
         );
       })}
+      {/* Bruitages : début du son = at - hit_sec (rogné si avant 0) */}
+      {timeline.overlays.map((ov, i) => {
+        if (ov.type !== 'sfx' || !ov.src) return null;
+        const start = f(ov.at - ov.hit_sec);
+        const from = Math.max(0, start);
+        const length = Math.max(1, Math.ceil((ov.duration ?? 2) * fps) - (from - start));
+        return (
+          <Sequence key={`sfx-${i}`} from={from} durationInFrames={length} name={`sfx: ${ov.sound}`} layout="none">
+            <Audio src={staticFile(ov.src)} trimBefore={from - start} volume={ov.volume} />
+          </Sequence>
+        );
+      })}
       {timeline.overlays.map((ov, i) => {
         if (ov.type !== 'shutter_flash') return null;
         const frames = Math.min(4, Math.max(2, Math.round(ov.frames)));

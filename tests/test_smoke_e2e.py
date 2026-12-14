@@ -23,6 +23,7 @@ from src.schemas import (
     AudioAnalysis,
     MediaCatalog,
     NineGridScene,
+    SfxOverlay,
     ShutterFlash,
     SingleScene,
     Timeline,
@@ -194,7 +195,9 @@ def test_director_with_mocked_claude(ws: Workspace, fake_claude, tmp_path: Path)
             "camera_hud": [{"start": 0.0, "end": 1.5, "aperture": "F 2.8", "iso": "ISO 800", "shutter": "1/1000"}],
             "shutter_flashes": [{"at": 0.0, "color": "white", "frames": 3}, {"at": 3.0, "color": "white", "frames": 9}],
             "titles": [{"start": 0.1, "end": 1.4, "text": "MOCK", "subtitle": "", "position": "center",
-                        "animation": "spring_up", "style": "minimal"}],
+                        "animation": "spring_up", "style": "minimal", "color": "#E50914"}],
+            "sound_effects": [{"at": 1.52, "sound": "shutter_synth", "volume": 0.8},
+                              {"at": 2.0, "sound": "inexistant", "volume": 0.8}],
             "editing_notes": "test",
         })
 
@@ -213,6 +216,13 @@ def test_director_with_mocked_claude(ws: Workspace, fake_claude, tmp_path: Path)
     flashes = [o for o in tl.overlays if isinstance(o, ShutterFlash)]
     assert [f.frames for f in flashes] == [3, 4]  # frames clampées à 2-4
     assert report.snapped_cuts >= 2
+    # couleur du titre transmise ; bruitage connu calé sur la coupe (impact = at), son inconnu écarté
+    assert [o.color for o in tl.overlays if o.type == "kinetic_title"] == ["#E50914"]
+    sfx = [o for o in tl.overlays if isinstance(o, SfxOverlay)]
+    assert [s.sound for s in sfx] == ["shutter_synth"]
+    assert sfx[0].at == pytest.approx(tl.scenes[1].start, abs=HALF_FRAME) and sfx[0].duration and sfx[0].hit_sec >= 0
+    assert "sfx_dropped" in {f.kind for f in report.fixes}
+    assert "SOUND EFFECTS" in req["messages"][0]["content"][0]["text"]
 
 
 def test_director_offline_heuristic(ws: Workspace, tmp_path: Path):
@@ -333,8 +343,11 @@ def test_cli_validate_command(ws: Workspace):
 
 def test_remotion_render_smoke(ws: Workspace):
     catalog, tl = _catalog(ws), load_model(ws.timeline, Timeline)
+    tl.overlays.append(SfxOverlay(at=0.5, sound="shutter_synth", hit_sec=0.01, duration=0.12))  # bruitage versionné
     props_path = prepare_render(tl, catalog, ws, mode="final", conform=True)
     props = json.loads(props_path.read_text())
+    sfx_src = [o["src"] for o in props["timeline"]["overlays"] if o["type"] == "sfx"]
+    assert sfx_src and all((ws.render_public / s).exists() for s in sfx_src)
     refs = [s["clip"] for s in props["timeline"]["scenes"] if s["type"] == "single"] + \
            [c for s in props["timeline"]["scenes"] if s["type"] == "nine_grid" for c in s["cells"]]
     for r in refs:
@@ -399,6 +412,8 @@ def test_learn_style_on_rendered_smoke(tmp_path: Path, fake_claude):
     assert ex.pacing.bpm == pytest.approx(120, abs=5)
     assert ex.pacing.cuts_on_half_beat_ratio is not None and ex.pacing.cuts_on_half_beat_ratio >= 0.5
     assert ex.look.flash_times
+    assert ex.effects is not None and ex.effects.flash_count >= 1 and ex.effects.flashes_on_cut_ratio is not None
+    assert profile.effects is not None and profile.effects.flash_count == ex.effects.flash_count
 
     # Deuxième exemple « dans le même délire » ajouté plus tard → agrégat + synthèse
     second = tmp_path / "second.mp4"
