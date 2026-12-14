@@ -147,6 +147,7 @@ def export(
 def planning(
     debut: str = typer.Option("", "--debut", help="Date du jour 1 (AAAA-MM-JJ, défaut : aujourd'hui)"),
     par_jour: int = typer.Option(5, "--par-jour", min=1, max=10, help="Clips publiés par jour"),
+    heures: str = typer.Option("", "--heures", help="Heures de publication, ex. 18:00,18:10,18:20 (défaut : séance de 18h)"),
 ) -> None:
     """Page HTML locale : mise en place des comptes + calendrier des posts (publication manuelle)."""
     from datetime import date
@@ -157,7 +158,10 @@ def planning(
         start = date.fromisoformat(debut) if debut else date.today()
     except ValueError:
         fail(f"--debut invalide : {debut} (format AAAA-MM-JJ)")
-    out, n_posts, n_days = build_planning(start, per_day=par_jour)
+    times = [h.strip() for h in heures.split(",") if h.strip()] or None
+    if times and not all(len(h) == 5 and h[2] == ":" and h.replace(":", "").isdigit() for h in times):
+        fail(f"--heures invalide : {heures} (format HH:MM séparées par des virgules)")
+    out, n_posts, n_days = build_planning(start, per_day=par_jour, times=times)
     console.print(Panel(f"{out}\n\n{n_posts} clips répartis sur {n_days} jours ({par_jour} par jour).\n"
                         "Ouvre ce fichier dans ton navigateur (double-clic).",
                         title="✅ planning", border_style="green"))

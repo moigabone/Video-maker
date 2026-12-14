@@ -19,7 +19,9 @@ ROOT = Path(__file__).resolve().parents[2]
 CLIPS_OUT = ROOT / "output" / "clips"
 WORK = ROOT / "workspace" / "clips"
 
-DEFAULT_TIMES = ["12:30", "17:30", "19:00", "20:30", "22:00"]
+# Une séance par jour (choix de l'utilisateur, 2026-12-10) : les clips à 10 min d'écart, chaque lien soumis à
+# Content Rewards juste après sa publication (fenêtre de 30 min). Autre heure : clip.py planning --heures …
+DEFAULT_TIMES = ["18:00", "18:10", "18:20", "18:30", "18:40"]
 DAYS_FR = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
 MONTHS_FR = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août",
              "septembre", "octobre", "novembre", "décembre"]
@@ -104,7 +106,7 @@ SETUP = [
     ("Content Rewards", [
         "Relier les 3 comptes (TikTok, Instagram, YouTube) à ton profil Content Rewards",
         "Rejoindre la campagne NBA France",
-        "Après chaque post : soumettre le lien du post dans la campagne (une soumission par plateforme)",
+        "Après chaque post : soumettre le lien du post dans la campagne dans les 30 minutes (une soumission par plateforme)",
     ]),
 ]
 
@@ -115,6 +117,7 @@ RULES = [
     "Ne PAS ajouter de musique, de voix ou de filtre dans l'appli (interdit par la campagne).",
     "YouTube : publier depuis YouTube Studio (bouton Créer → Importer) : une vidéo verticale de moins de 3 min devient un Short.",
     "Sur PC : tiktok.com/upload, instagram.com (bouton + → Publication) et studio.youtube.com. Sur téléphone : transférer d'abord les MP4 (Google Drive, câble…).",
+    "Content Rewards n'accepte un lien que dans les 30 MINUTES qui suivent la publication (compte relié obligatoire) : ne programmer un post qu'à une heure où tu peux le soumettre.",
     "48 h après : vérifier dans les statistiques que chaque post a ≥ 3 000 vues, ≥ 0,2 % d'engagement et ≥ 50 % de vues en France.",
 ]
 

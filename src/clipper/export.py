@@ -205,7 +205,10 @@ def caption_text(m: Moment, campaign: Campaign) -> str:
         if p.name == "youtube":
             out.append(f"Titre : {m.hook}")
             out.append("Description :")
-        body = [m.caption, cta, *([p.mention] if p.mention else []), *campaign.required_mentions, tags]
+        # mention et hashtags sur UNE ligne séparés par des espaces : dans TikTok Studio, un retour à la ligne juste
+        # après une mention colle la ligne suivante à la mention (ni la mention ni « #NBA » ne sont reconnus)
+        tail = " ".join(x for x in [p.mention, *campaign.required_mentions, tags] if x)
+        body = [m.caption, cta, tail]
         out.append("\n".join(x for x in body if x))
         out.append("")
     return "\n".join(out)
